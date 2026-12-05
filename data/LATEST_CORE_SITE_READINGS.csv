@@ -1,0 +1,9 @@
+﻿X,Y,site_name,site_id,site_type,site_address,carbon_monoxide_ppm,nitrogen_dioxide_ppm,ozone_ppb,pm10_ug_m3,pm25_ug_m3,sulfur_dioxide_ppb,sample_timestamp,sample_hour,objectid
+-8372027.76458534,4864319.0729915,MON,421010076,,"4100 Montgomery Drive, Philadelphia, PA  19131",0.43,2.8,,,5.39,,2026/12/05 21:00:00+00,16 - 17,1
+-8347310.49616908,4873817.38698644,TOR,421010075,,"4901 Grant Avenue & James Street, Philadelphia, PA  19114",0.57,13.38,,,6.82,,2026/12/05 21:00:00+00,16 - 17,2
+-8369769.76003409,4854739.84480729,RIT,421010055,,"24th St. & Ritner St., Philadelphia, PA  19145",,,,12.63,,0.9,2026/12/05 21:00:00+00,16 - 17,3
+-8357960.09789481,4864691.03134068,NEW ,421010048,,"3900 Richmond St., Philadelphia, PA  19137",0.39,12.2,23,13.93,7.07,0.2,2026/12/05 21:00:00+00,16 - 17,4
+-8350291.40949355,4877049.13798961,NEA,421010024,,"Grant Avenue & Ashton Road, Philadelphia, PA  19114",,,29,,,,2026/12/05 21:00:00+00,16 - 17,5
+-8359837.72374602,4867238.59427212,LABP,421010004,,"1501 East Lycoming St., Philadelphia, PA  19124",,,19,,9.7,,2026/12/05 21:00:00+00,16 - 17,6
+-8368746.51127471,4868931.61551959,WIS,421010078,,"5200 Wissahickon Ave., Philadelphia, PA.  19144",,1.6,,9.65,6.11,,2026/12/05 21:00:00+00,16 - 17,7
+-8364813.70498447,4860174.85968627,FAB ,421010057,,"240 Spring Garden Street, Philadelphia, PA  19123",,,,,5.07,,2026/12/05 21:00:00+00,16 - 17,8
