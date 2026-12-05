@@ -17,7 +17,8 @@ library(corrplot)
 library(knitr)
 library(kableExtra)
 library(httr2)   # package for talking to APIs
-library(sf)      # package for spatial data
+library(sf) # package for spatial data
+library(dplyr)
 ```
 
 ```{r LOAD CSV DATA}
@@ -38,7 +39,7 @@ violations <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
                 ST_Y(the_geom) AS lat,
                 ST_X(the_geom) AS lng
          FROM violations
-         WHERE violationdate >= '2026-11-01'
+         WHERE violationdate >= '2016-11-01'
          LIMIT 1000"
   ) |>
   req_perform() |>
@@ -53,12 +54,31 @@ philly_311 <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
                 ST_Y(the_geom) AS lat,
                 ST_X(the_geom) AS lng
          FROM public_cases_fc
-         WHERE requested_datetime >= '2026-11-01'
+         WHERE requested_datetime >= '2016-11-01'
          LIMIT 1000"
   ) |>
   req_error(is_error = \(r) FALSE) |>
   req_perform()
 
 philly_311 <- philly_311$rows
+```
+
+```{r}
+permits <- request("https://phl.carto.com/api/v2/sql") |>
+  req_url_query(
+    q = "SELECT status, permittype, permitdescription,
+                applicanttype, commercialorresidential,
+                numberofstories, numberofunits, unit_type,
+                geocode_x, geocode_y,
+                ST_Y(the_geom) AS lat,
+                ST_X(the_geom) AS lng
+         FROM permits
+         WHERE permitissuedate >= '2016-01-01'
+         LIMIT 5000"
+  ) |>
+  req_perform() |>
+  resp_body_json(simplifyVector = TRUE)
+
+permits <- permits$rows
 ```
 
