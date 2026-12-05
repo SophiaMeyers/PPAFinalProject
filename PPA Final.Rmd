@@ -20,7 +20,7 @@ library(httr2)   # package for talking to APIs
 library(sf)      # package for spatial data
 ```
 
-```{r LOAD DATA}
+```{r LOAD CSV DATA}
 # choose a name for the data that makes sense and load it here, add as many as needed
 
 violations <-
@@ -29,9 +29,9 @@ infestations <-
 ```
 
 
-```{r}
-# Data using API 
+```{r LOAD API DATA}
 
+#violations
 violations <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
   req_url_query(
     q = "SELECT casetype, caseprioritydesc, violationstatus, unit_type,
@@ -45,5 +45,20 @@ violations <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
   resp_body_json(simplifyVector = TRUE)
 
 violations <- violations$rows
+
+#311
+philly_311 <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
+  req_url_query(
+    q = "SELECT service_name, status,
+                ST_Y(the_geom) AS lat,
+                ST_X(the_geom) AS lng
+         FROM public_cases_fc
+         WHERE requested_datetime >= '2026-11-01'
+         LIMIT 1000"
+  ) |>
+  req_error(is_error = \(r) FALSE) |>
+  req_perform()
+
+philly_311 <- philly_311$rows
 ```
 
