@@ -16,6 +16,8 @@ library(pROC)
 library(corrplot)
 library(knitr)
 library(kableExtra)
+library(httr2)   # package for talking to APIs
+library(sf)      # package for spatial data
 ```
 
 ```{r LOAD DATA}
@@ -24,5 +26,24 @@ library(kableExtra)
 violations <-
 infestations <-
 
+```
+
+
+```{r}
+# Data using API 
+
+violations <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
+  req_url_query(
+    q = "SELECT casetype, caseprioritydesc, violationstatus, unit_type,
+                ST_Y(the_geom) AS lat,
+                ST_X(the_geom) AS lng
+         FROM violations
+         WHERE violationdate >= '2026-11-01'
+         LIMIT 1000"
+  ) |>
+  req_perform() |>
+  resp_body_json(simplifyVector = TRUE)
+
+violations <- violations$rows
 ```
 
