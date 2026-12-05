@@ -19,10 +19,10 @@ library(kableExtra)
 ```
 
 ```{r LOAD DATA}
+# choose a name for the data that makes sense and load it here, add as many as needed
 
 violations <-
 infestations <-
-
 
 ```
 
