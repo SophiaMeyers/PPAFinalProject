@@ -1,5 +1,28 @@
 ---
-title: "PPA Final"
-output: html_document
+title: "Predicting Future Infestations in Philadelphia"
+subtitle: "MUSA 5080 Public Policy Analytics: Final Challenge"
+author: "Sara Cerami, Gautami Kasat, Tegan Lochner, Sophia Meyers"
+date: "December 11, 2026"
 ---
+
+```{r SETUP}
+# I dont know if these are the exact libraries that we will need, feel free to change anything 
+# install.packages(c("gmodels", "tidyverse", "broom", "pROC", "corrplot", "kableExtra", "knitr"))
+
+library(tidyverse)
+library(gmodels)
+library(broom)
+library(pROC)
+library(corrplot)
+library(knitr)
+library(kableExtra)
+```
+
+```{r LOAD DATA}
+
+violations <-
+infestations <-
+
+
+```
 
