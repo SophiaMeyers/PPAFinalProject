@@ -10,6 +10,7 @@ date: "December 11, 2026"
 # install.packages(c("gmodels", "tidyverse", "broom", "pROC", "corrplot", "kableExtra", "knitr"))
 
 library(tidyverse)
+library(tidycensus)
 library(gmodels)
 library(broom)
 library(pROC)
@@ -19,66 +20,1387 @@ library(kableExtra)
 library(httr2)   # package for talking to APIs
 library(sf) # package for spatial data
 library(dplyr)
+library(spdep)
 ```
+
+```{r PROJECT SETTINGS}
+# from 2016 to lat day of the current previous month
+start_date <- as.Date("2016-11-01")
+
+end_date <- floor_date(Sys.Date(), "month") - days(1)
+
+state_fips <- "42"
+county_fips <- "101"
+crs_wgs84 <- 4326
+crs_philly <- 2272  
+```
+
+
+DATSETS THAT MIGHT WORK
+-CERT rental suitability: Geocoding or parcel join issue
+-Neighborhood food retail: geoid in 2010 version need to be compatible to 2020
+-Narcotics: 311 goes from 2016-2020 and narcotics is only 2025-2026 so they dont overlap at all. if we cn fix 311 api and find more recent data it can be added
+
+DATASETS THAT DONT WORK
+-Business improvement districts: no polygon geometry
+-Dumpsters: no coordinates
+-Litter index: no geometry
+
+DATASETS TO FIND/ADD (IDEAS!)
+-
+-
+-
+
+#LOADING CSV AND GEOJSON DATA
 
 ```{r LOAD CSV DATA}
-# choose a name for the data that makes sense and load it here, add as many as needed
 
-violations <-
-infestations <-
+# PROJECT DATASETS LOAD (TO BE ADDED TO)
+
+data_dir <- "/Users/sophiameyers/Documents/GitHub/PPAFinalProject/data" # Edit based on who is working
+
+business_improvement_districts <- read_csv(
+  file.path(data_dir, "business_improvement_districts.csv"),
+  show_col_types = FALSE
+)
+
+cert_rental_suitability <- read_csv(
+  file.path(data_dir, "CERT_RENTAL_SUTBLTY.csv"),
+  show_col_types = FALSE
+)
+
+community_gardens <- read_csv(
+  file.path(data_dir, "Community_Gardens.csv"),
+  show_col_types = FALSE
+)
+
+demolitions <- read_csv(
+  file.path(data_dir, "demolitions.csv"),
+  show_col_types = FALSE
+)
+
+dumpsters <- read_csv(
+  file.path(data_dir, "dumpsters.csv"),
+  show_col_types = FALSE
+)
+
+litter_index <- read_csv(
+  file.path(data_dir, "Litter_Index.csv"),
+  show_col_types = FALSE
+)
+
+narcotics_hex_centroids <- read_csv(
+  file.path(data_dir, "narcotics_hex_centroids.csv"),
+  show_col_types = FALSE
+)
+
+neighborhood_food_retail <- read_csv(
+  file.path(data_dir, "NeighborhoodFoodRetail.csv"),
+  show_col_types = FALSE
+)
+
+transit_stops <- read_csv(
+  file.path(data_dir, "Transit_Stops.csv"),
+  show_col_types = FALSE
+)
+
+combined_sewer_service_area <- st_read(
+  file.path(data_dir, "Combined_Sewer_Service_Area.geojson"),
+  quiet = TRUE
+)
+
+```
+```{r LOAD API ACS}
+
+## LOADING before the other apis so I can use acs_bg to aggregate my other csv in the following cleaning steps
+
+acs_variables_all <- load_variables(
+  year = 2020,
+  dataset = "acs5"
+)
+
+acs_topics <- c(
+  "B01003", "B01002", "B11001", "B11017",
+  "B19013", "B19057", "B17001", "B23025",
+  "B25001", "B25002", "B25003", "B25010",
+  "B25014", "B25024", "B25034", "B25047",
+  "B25070", "B08201"
+)
+
+acs_variable_lookup <- acs_variables_all %>%
+  filter(
+    str_sub(name, 1, 6) %in% acs_topics,
+    !str_detect(name, "M$")
+  ) %>%
+  select(name, label, concept)
+
+
+# ACS VARIABLES
+acs_selected_codes <- c(
+  "B01003_001",
+  "B01002_001",
+  "B11001_001",
+  "B11017_002",
+  "B19013_001",
+  "B19057_002",
+  "B17001_001",
+  "B17001_002",
+  "B17001_017",
+  "B23025_003",
+  "B23025_005",
+  "B25001_001",
+  "B25002_003",
+  "B25003_003",
+  "B25010_001",
+  "B25014_005",
+  "B25014_006",
+  "B25014_007",
+  "B25014_011",
+  "B25014_012",
+  "B25014_013",
+  "B25024_004",
+  "B25024_005",
+  "B25024_006",
+  "B25024_007",
+  "B25024_008",
+  "B25024_009",
+  "B25034_011",
+  "B25047_003",
+  "B25070_001",
+  "B25070_008",
+  "B25070_009",
+  "B25070_010",
+  "B08201_002"
+)
+
+
+# 2020 ACS BLOCK-GROUP DATA
+
+acs_bg <- get_acs(
+  geography = "block group",
+  variables = acs_selected_codes,
+  state = state_fips,
+  county = county_fips,
+  year = 2020,
+  survey = "acs5",
+  output = "wide",
+  geometry = TRUE
+) %>%
+  mutate(GEOID = as.character(GEOID)) %>%
+  st_transform(crs_philly)
+
+```
+```{r ACS FEATURE CREATION}
+# CREATE ACS NEIGHBORHOOD FEATURES
+
+acs_features <- acs_bg %>%
+  st_drop_geometry() %>%
+  transmute(
+    GEOID,
+
+    total_population = B01003_001E,
+    median_age = B01002_001E,
+    total_households = B11001_001E,
+
+    median_household_income = B19013_001E,
+
+    unemployment_rate = if_else(
+      B23025_003E > 0,
+      B23025_005E / B23025_003E,
+      NA_real_
+    ),
+
+    public_assistance_households = B19057_002E,
+
+    total_housing_units = B25001_001E,
+    vacant_housing_units = B25002_003E,
+    vacancy_rate = if_else(
+      B25001_001E > 0,
+      B25002_003E / B25001_001E,
+      NA_real_
+    ),
+
+    renter_occupied_units = B25003_003E,
+    average_household_size = B25010_001E,
+
+    renter_occupancy_rate = if_else(
+      B25001_001E - B25002_003E > 0,
+      B25003_003E / (B25001_001E - B25002_003E),
+      NA_real_
+    ),
+
+    multifamily_units = rowSums(
+      across(c(
+        B25024_004E, B25024_005E, B25024_006E,
+        B25024_007E, B25024_008E, B25024_009E
+      )),
+      na.rm = FALSE
+    ),
+
+    multifamily_rate = if_else(
+      B25001_001E > 0,
+      multifamily_units / B25001_001E,
+      NA_real_
+    ),
+
+    older_housing_units = B25034_011E,
+
+    older_housing_rate = if_else(
+      B25001_001E > 0,
+      B25034_011E / B25001_001E,
+      NA_real_
+    ),
+
+    households_without_vehicles = B08201_002E,
+
+    overcrowded_units = rowSums(
+      across(c(
+        B25014_005E, B25014_006E, B25014_007E,
+        B25014_011E, B25014_012E, B25014_013E
+      )),
+      na.rm = FALSE
+    ),
+    overcrowding_rate = if_else(
+  B25001_001E > 0,
+  overcrowded_units / B25001_001E,
+  NA_real_
+  ),
+
+    renter_cost_burdened_units = rowSums(
+      across(c(B25070_008E, B25070_009E, B25070_010E)),
+      na.rm = FALSE
+    ),
+
+    rent_burden_rate = if_else(
+      B25070_001E > 0,
+      renter_cost_burdened_units / B25070_001E,
+      NA_real_
+    )
+  )
+acs_features <- acs_features %>%
+  select(-households_without_vehicles)
+```
+
+## CLEANING AND COVERTING CSV DATASETS
+
+```{r CLEAN NARCOTICS}
+# Clean NARCOTICS (ONLY 2025-2026 SO DOESNT OVERLAP WITH THE 2016-2020 INFESTATION 311 WE HAVE)
+narcotics_clean <- narcotics_hex_centroids %>%
+  mutate(
+    month = as.Date(month, format = "%Y/%m/%d"),
+    grid_id = as.character(grid_id),
+    arrests = as.numeric(arrests),
+    total_value = as.numeric(total_value),
+    guns = as.numeric(guns),
+    cash = as.numeric(cash)
+  ) %>%
+  filter(
+    !is.na(X),
+    !is.na(Y),
+    !is.na(month),
+    !is.na(grid_id)
+  ) %>%
+  distinct(grid_id, month, .keep_all = TRUE)
+
+# Convert to spatial
+narcotics_sf <- st_as_sf(
+  narcotics_clean,
+  coords = c("X", "Y"),
+  crs = 3857,
+  remove = FALSE
+) %>%
+  st_transform(2272)
+
+```
+
+```{r CLEAN GARDENS}
+# Clean COMMUNITY GARDENS
+community_gardens_clean <- community_gardens %>%
+  filter(
+    !is.na(X),
+    !is.na(Y),
+    !is.na(garden_name)
+  ) %>%
+  mutate(
+    garden_status = str_to_upper(str_trim(garden_status)),
+    address = str_trim(address),
+    garden_name = str_trim(garden_name)
+  ) %>%
+  distinct(garden_name, address, .keep_all = TRUE)
+
+# Convert to spatial
+community_gardens_sf <- st_as_sf(
+  community_gardens_clean,
+  coords = c("X", "Y"),
+  crs = 3857,
+  remove = FALSE
+) %>%
+  st_transform(2272)
+
+# COMMUNITY GARDENS TO CENSUS BLOCK GROUPS
+
+community_gardens_bg <- st_join(
+  community_gardens_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+
+# GARDENS BY BLOCK GROUP
+
+community_gardens_bg_count <- community_gardens_bg %>%
+  st_drop_geometry() %>%
+  filter(!is.na(GEOID)) %>%
+  count(GEOID, name = "community_garden_count")
+```
+
+
+
+```{r CLEAN TRANSIT}
+# Clean TRANSIT STOPS
+transit_stops_clean <- transit_stops %>%
+  mutate(
+    Longitude = as.numeric(Longitude),
+    Latitude = as.numeric(Latitude),
+    Stop_ID = as.character(Stop_ID),
+    Stop_Name = str_trim(Stop_Name)
+  ) %>%
+  filter(
+    !is.na(Longitude),
+    !is.na(Latitude),
+    between(Longitude, -180, 180),
+    between(Latitude, -90, 90)
+  ) %>%
+  distinct(Stop_ID, .keep_all = TRUE)
+
+# Convert to spatial
+transit_stops_sf <- st_as_sf(
+  transit_stops_clean,
+  coords = c("Longitude", "Latitude"),
+  crs = 4326,
+  remove = FALSE
+) %>%
+  st_transform(2272)
+
+# TRANSIT STOPS TO CENSUS BLOCK GROUPS
+
+transit_stops_bg <- st_join(
+  transit_stops_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+
+#  TRANSIT STOPS BY BLOCK GROUP
+
+transit_stops_bg_count <- transit_stops_bg %>%
+  st_drop_geometry() %>%
+  filter(!is.na(GEOID)) %>%
+  count(GEOID, name = "transit_stop_count")
+```
+
+
+```{r CLEAN DEMOLITIONS}
+# Clean and fix dates for DEMOLITIONS
+demolitions_clean <- demolitions %>%
+  mutate(
+    address = str_squish(str_to_upper(address)),
+    zip = as.character(zip),
+    record_type = str_squish(str_to_upper(record_type)),
+    typeofwork = str_squish(str_to_upper(typeofwork)),
+    status = str_squish(str_to_upper(status)),
+
+    start_date = as.Date(start_date),
+    completed_date = as.Date(completed_date),
+
+    lat = as.numeric(lat),
+    lng = as.numeric(lng)
+  ) %>%
+
+  filter(
+    !is.na(lat),
+    !is.na(lng),
+    !is.na(start_date),
+
+    between(lat, 39.5, 40.5),
+    between(lng, -75.5, -74.5),
+
+    start_date >= as.Date("2016-11-01"),
+    start_date <= as.Date("2026-11-30")
+  ) %>%
+
+  mutate(
+    completed_date = if_else(
+      completed_date > as.Date("2026-11-30") |
+        completed_date < start_date,
+      as.Date(NA),
+      completed_date
+    )
+  ) %>%
+
+  distinct(
+    caseorpermitnumber,
+    address,
+    start_date,
+    .keep_all = TRUE
+  )
+
+# Convert to spatial
+demolitions_sf <- st_as_sf(
+  demolitions_clean,
+  coords = c("lng", "lat"),
+  crs = 4326,
+  remove = FALSE
+) %>%
+  st_transform(2272)
+
+demolition_permits <- demolitions_clean %>%
+  filter(
+    record_type == "PERMIT",
+    typeofwork %in% c(
+      "MINOR DEMOLITION",
+      "FULL",
+      "CITY DEMOLITION",
+      "MAJOR DEMOLITION"
+    )
+  )
+
+demolition_permits_sf <- demolition_permits %>%
+  filter(
+    !is.na(lat), !is.na(lng),
+    between(lat, -90, 90),
+    between(lng, -180, 180)
+  ) %>%
+  st_as_sf(
+    coords = c("lng", "lat"),
+    crs = 4326,
+    remove = FALSE
+  ) %>%
+  st_transform(2272)
+
+demolition_permits_bg <- st_join(
+  demolition_permits_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+
+# MONTHLY DEMOLITION PREDICTORS BY BLOCK GROUP
+
+demolition_bg_monthly <- demolition_permits_bg %>%
+  st_drop_geometry() %>%
+  filter(
+    !is.na(GEOID),
+    start_date >= as.Date("2016-11-01"),
+    start_date < as.Date("2020-04-01")
+  ) %>%
+  mutate(month = floor_date(start_date, "month")) %>%
+  count(GEOID, month, typeofwork) %>%
+  pivot_wider(
+    names_from = typeofwork,
+    values_from = n,
+    values_fill = 0,
+    names_prefix = "demolition_"
+  ) %>%
+  mutate(
+    demolition_total = rowSums(
+      across(starts_with("demolition_")),
+      na.rm = TRUE
+    )
+  )
+# FILTER DEMOLITION-RELATED VIOLATION CASES
+
+demolition_violation_cases <- demolitions_clean %>%
+  filter(record_type == "VIOLATION CASE")
+
+# CONVERT THEM TO SPATIAL DATA
+
+demolition_violations_sf <- demolition_violation_cases %>%
+  filter(
+    !is.na(lat),
+    !is.na(lng),
+    between(lat, -90, 90),
+    between(lng, -180, 180)
+  ) %>%
+  st_as_sf(
+    coords = c("lng", "lat"),
+    crs = 4326,
+    remove = FALSE
+  ) %>%
+  st_transform(2272)
+#VIOLATION CASES TO BLOCK GROUPS
+
+demolition_violations_bg <- st_join(
+  demolition_violations_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+# MONTHLY VIOLATION CASES BY BLOCK GROUP
+
+demolition_violations_bg_monthly <- demolition_violations_bg %>%
+  st_drop_geometry() %>%
+  filter(!is.na(GEOID)) %>%
+  mutate(month = floor_date(start_date, "month")) %>%
+  count(GEOID, month, name = "demolition_violation_count")
 
 ```
 
 
-```{r LOAD API DATA}
+```{r CLEAN SEWER}
+# Transform SEWER SERVICE
+combined_sewer_service_area_clean <- combined_sewer_service_area %>%
+  st_make_valid() %>%
+  st_transform(2272)
 
-#violations
-violations <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
-  req_url_query(
-    q = "SELECT casetype, caseprioritydesc, violationstatus, unit_type,
-                ST_Y(the_geom) AS lat,
-                ST_X(the_geom) AS lng
-         FROM violations
-         WHERE violationdate >= '2016-11-01'
-         LIMIT 1000"
-  ) |>
-  req_perform() |>
-  resp_body_json(simplifyVector = TRUE)
+# COMBINED SEWER AREA BY BLOCK GROUP
 
-violations <- violations$rows
+combined_sewer_bg <- st_intersection(
+  acs_bg %>% select(GEOID),
+  combined_sewer_service_area_clean
+)
 
-#311
-philly_311 <- request("https://phl.carto.com/api/v2/sql") |>   # base URL only
-  req_url_query(
-    q = "SELECT service_name, status,
-                ST_Y(the_geom) AS lat,
-                ST_X(the_geom) AS lng
-         FROM public_cases_fc
-         WHERE requested_datetime >= '2016-11-01'
-         LIMIT 1000"
-  ) |>
-  req_error(is_error = \(r) FALSE) |>
-  req_perform()
+combined_sewer_bg_area <- combined_sewer_bg %>%
+  mutate(intersection_area = as.numeric(st_area(geometry))) %>%
+  st_drop_geometry() %>%
+  group_by(GEOID) %>%
+  summarise(
+    combined_sewer_area = sum(intersection_area),
+    .groups = "drop"
+  )
 
-philly_311 <- philly_311$rows
+# PERCENTAGE OF EACH BLOCK GROUP WITH COMBINED SEWER
+
+block_group_area <- acs_bg %>%
+  mutate(total_area = as.numeric(st_area(geometry))) %>%
+  st_drop_geometry() %>%
+  select(GEOID, total_area)
+
+combined_sewer_bg_features <- block_group_area %>%
+  left_join(combined_sewer_bg_area, by = "GEOID") %>%
+  mutate(
+    combined_sewer_area = replace_na(combined_sewer_area, 0),
+    combined_sewer_pct = combined_sewer_area / total_area
+  )
+
 ```
 
-```{r}
-permits <- request("https://phl.carto.com/api/v2/sql") |>
+#LOADING APIs
+
+```{r LOAD API VIOLATIONS}
+
+# DOWNLOAD PROPERTY VIOLATIONS MONTH BY MONTH
+#avoids 10000 api limit
+get_violations_month <- function(month_start) {
+
+  month_end <- month_start %m+% months(1)
+
+  start_text <- format(month_start, "%Y-%m-%d")
+  end_text <- format(month_end, "%Y-%m-%d")
+
+  offset_value <- 0
+  monthly_results <- list()
+
+  message("Downloading violations for: ", start_text)
+
+  repeat {
+
+    query <- paste0(
+      "SELECT cartodb_id, violationdate, casetype, ",
+      "caseprioritydesc, violationstatus, unit_type, ",
+      "ST_Y(the_geom) AS lat, ST_X(the_geom) AS lng ",
+      "FROM violations ",
+      "WHERE violationdate >= '", start_text, "' ",
+      "AND violationdate < '", end_text, "' ",
+      "ORDER BY violationdate, cartodb_id ",
+      "LIMIT 10000 OFFSET ", offset_value
+    )
+
+    response <- request("https://phl.carto.com/api/v2/sql") |>
+      req_url_query(q = query) |>
+      req_perform() |>
+      resp_body_json(simplifyVector = TRUE)
+
+    batch <- as_tibble(response$rows)
+
+    if (nrow(batch) == 0) break
+
+    monthly_results[[length(monthly_results) + 1]] <- batch
+
+    if (nrow(batch) < 10000) break
+
+    offset_value <- offset_value + 10000
+  }
+
+  bind_rows(monthly_results)
+}
+
+violation_months <- seq(
+  as.Date("2016-11-01"),
+  as.Date("2020-03-01"),
+  by = "month"
+)
+
+violations_raw <- map_dfr(
+  violation_months,
+  get_violations_month
+)
+
+```
+
+
+```{r LOAD API 311}
+
+# Download records month by month to avoid the 10,000 record limit.
+
+get_311_month <- function(month_start) {
+
+  month_end <- month_start %m+% months(1)
+
+  start_text <- format(month_start, "%Y-%m-%d")
+  end_text <- format(month_end, "%Y-%m-%d")
+
+  offset_value <- 0
+  monthly_results <- list()
+message("Downloading 311 records for: ", start_text)
+  repeat {
+
+    query <- paste0(
+      "SELECT cartodb_id, requested_datetime, service_name, status, ",
+      "ST_Y(the_geom) AS lat, ST_X(the_geom) AS lng ",
+      "FROM public_cases_fc ",
+      "WHERE requested_datetime >= '", start_text, "' ",
+      "AND requested_datetime < '", end_text, "' ",
+      "ORDER BY requested_datetime, cartodb_id ",
+      "LIMIT 10000 OFFSET ", offset_value
+    )
+
+    response <- request("https://phl.carto.com/api/v2/sql") |>
+      req_url_query(q = query) |>
+      req_perform() |>
+      resp_body_json(simplifyVector = TRUE)
+
+    batch <- as_tibble(response$rows)
+
+    if (nrow(batch) == 0) break
+
+    monthly_results[[length(monthly_results) + 1]] <- batch
+
+    if (nrow(batch) < 10000) break
+
+    offset_value <- offset_value + 10000
+  }
+
+  bind_rows(monthly_results)
+}
+
+months_to_download <- seq(
+  as.Date("2016-11-01"),
+  as.Date("2026-11-01"),
+  by = "month"
+)
+
+philly_311_raw <- map_dfr(
+  months_to_download,
+  get_311_month
+)
+```
+
+```{r LOAD API PERMITS}
+permits_raw <- request("https://phl.carto.com/api/v2/sql") |>
   req_url_query(
-    q = "SELECT status, permittype, permitdescription,
-                applicanttype, commercialorresidential,
-                numberofstories, numberofunits, unit_type,
-                geocode_x, geocode_y,
+    q = "SELECT cartodb_id, permitissuedate, status, permittype,
+                permitdescription, applicanttype,
+                commercialorresidential, numberofstories,
+                numberofunits, unit_type, geocode_x, geocode_y,
                 ST_Y(the_geom) AS lat,
                 ST_X(the_geom) AS lng
          FROM permits
-         WHERE permitissuedate >= '2016-01-01'
-         LIMIT 5000"
+         WHERE permitissuedate >= '2016-11-01'
+           AND permitissuedate < '2026-12-01'
+         ORDER BY cartodb_id
+         LIMIT 10000"
   ) |>
   req_perform() |>
   resp_body_json(simplifyVector = TRUE)
 
-permits <- permits$rows
+permits_raw <- permits_raw$rows
 ```
+
+
+
+#CLEANING AND CONVERTING APIS
+
+
+```{r CLEANING API VIOLATIONS}
+# VIOLATIONS
+violations_clean <- violations_raw %>%
+  mutate(
+    cartodb_id = as.character(cartodb_id),
+    violationdate = as.Date(violationdate),
+    month = floor_date(violationdate, "month"),
+    casetype = str_squish(as.character(casetype)),
+    caseprioritydesc = str_squish(as.character(caseprioritydesc)),
+    violationstatus = str_squish(as.character(violationstatus)),
+    unit_type = str_squish(as.character(unit_type)),
+    lat = as.numeric(lat),
+    lng = as.numeric(lng)
+  ) %>%
+  filter(
+    !is.na(violationdate),
+    !is.na(lat),
+    !is.na(lng),
+    between(lat, 39, 41),
+    between(lng, -76, -74)
+  ) %>%
+  distinct(cartodb_id, .keep_all = TRUE)
+
+```
+
+
+```{r CLEANING API PERMITS}
+# PERMITS
+permits_clean <- permits_raw %>%
+  mutate(
+    cartodb_id = as.character(cartodb_id),
+    permitissuedate = as.Date(permitissuedate),
+    month = floor_date(permitissuedate, "month"),
+    status = str_squish(as.character(status)),
+    permittype = str_squish(as.character(permittype)),
+    permitdescription = str_squish(as.character(permitdescription)),
+    applicanttype = str_squish(as.character(applicanttype)),
+    commercialorresidential =
+      str_squish(as.character(commercialorresidential)),
+    unit_type = str_squish(as.character(unit_type)),
+    numberofstories = as.numeric(numberofstories),
+    numberofunits = as.numeric(numberofunits),
+    lat = as.numeric(lat),
+    lng = as.numeric(lng)
+  ) %>%
+  filter(
+    !is.na(permitissuedate),
+    !is.na(lat),
+    !is.na(lng),
+    between(lat, 39, 41),
+    between(lng, -76, -74)
+  ) %>%
+  distinct(cartodb_id, .keep_all = TRUE)
+```
+
+```{r API CONVERTING SPATIAL}
+
+violations_sf <- st_as_sf(
+  violations_clean,
+  coords = c("lng", "lat"),
+  crs = 4326,
+  remove = FALSE
+) %>%
+  st_transform(crs_philly)
+
+permits_sf <- st_as_sf(
+  permits_clean,
+  coords = c("lng", "lat"),
+  crs = 4326,
+  remove = FALSE
+) %>%
+  st_transform(crs_philly)
+
+# ASSIGN PROPERTY VIOLATIONS TO BLOCK GROUPS
+
+violations_bg <- st_join(
+  violations_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+
+violations_bg_monthly <- violations_bg %>%
+  st_drop_geometry() %>%
+  filter(!is.na(GEOID)) %>%
+  mutate(month = floor_date(violationdate, "month")) %>%
+  count(GEOID, month, name = "property_violation_count")
+
+# PERMITS TO CENSUS BLOCK GROUPS
+
+permits_bg <- st_join(
+  permits_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+
+#  PERMITS BY BLOCK GROUP AND MONTH
+
+permits_bg_monthly <- permits_bg %>%
+  st_drop_geometry() %>%
+  filter(
+    !is.na(GEOID),
+    permitissuedate >= as.Date("2016-11-01"),
+    permitissuedate < as.Date("2020-04-01")
+  ) %>%
+  mutate(month = floor_date(permitissuedate, "month")) %>%
+  count(GEOID, month, name = "permit_count")
+```
+
+```{r CLEANING API/SPATIAL 311}
+# CLEANING SPATIAL ASSIGNMENT AND MONTHLY AGGREGATION
+
+philly_311_clean <- philly_311_raw %>%
+  mutate(
+    cartodb_id = as.character(cartodb_id),
+
+    requested_datetime = ymd_hms(
+      requested_datetime,
+      tz = "UTC",
+      quiet = TRUE
+    ),
+
+    month = floor_date(requested_datetime, "month"),
+
+    service_name = str_squish(
+      str_to_upper(as.character(service_name))
+    ),
+
+    status = str_squish(
+      str_to_upper(as.character(status))
+    ),
+
+    lat = as.numeric(lat),
+    lng = as.numeric(lng),
+
+    # Dependent variable: residential infestation reports
+    infestation = service_name == "INFESTATION RESIDENTIAL"
+  ) %>%
+  filter(!is.na(requested_datetime)) %>%
+  distinct(cartodb_id, .keep_all = TRUE)
+
+
+# SELECTED 311 PREDICTOR CATEGORIES
+
+predictor_categories <- c(
+  "RUBBISH/RECYCLABLE MATERIAL COLLECTION",
+  "ILLEGAL DUMPING",
+  "SANITATION / DUMPSTER VIOLATION",
+  "SANITATION VIOLATION",
+  "MAINTENANCE RESIDENTIAL OR COMMERCIAL",
+  "MAINTENANCE COMPLAINT",
+  "VACANT HOUSE OR COMMERCIAL",
+  "CONSTRUCTION COMPLAINTS",
+  "DEAD ANIMAL IN STREET",
+  "HOMELESS ENCAMPMENT REQUEST"
+)
+
+
+# CONVERT 311 RECORDS TO SPATIAL DATA
+
+philly_311_sf <- st_as_sf(
+  philly_311_clean %>%
+    filter(
+      !is.na(lat),
+      !is.na(lng),
+      between(lat, 39, 41),
+      between(lng, -76, -74)
+    ),
+  coords = c("lng", "lat"),
+  crs = 4326,
+  remove = FALSE
+) %>%
+  st_transform(crs_philly)
+
+
+# ASSIGN 311 RECORDS TO CENSUS BLOCK GROUPS
+
+philly_311_bg <- st_join(
+  philly_311_sf,
+  acs_bg %>% select(GEOID),
+  join = st_within,
+  left = TRUE
+)
+
+
+# CHECK SPATIAL ASSIGNMENT
+
+philly_311_bg %>%
+  st_drop_geometry() %>%
+  summarise(
+    total_records = n(),
+    assigned_records = sum(!is.na(GEOID)),
+    unassigned_records = sum(is.na(GEOID)),
+    percent_assigned = round(
+      mean(!is.na(GEOID)) * 100, 2
+    )
+  )
+```
+
+
+```{r CLEANING 311 CONTINUED}
+#Continued from previous had error didnt want to rerun bg
+# AGGREGATE SELECTED 311 PREDICTORS
+
+predictors_311_monthly <- philly_311_bg %>%
+  st_drop_geometry() %>%
+  filter(
+    service_name %in% predictor_categories,
+    !is.na(GEOID),
+    requested_datetime >= as.POSIXct("2016-11-01", tz = "UTC"),
+    requested_datetime < as.POSIXct("2021-01-01", tz = "UTC")
+  ) %>%
+  count(GEOID, month, service_name) %>%
+  pivot_wider(
+    names_from = service_name,
+    values_from = n,
+    values_fill = 0,
+    names_prefix = "311_"
+  )
+
+
+# AGGREGATE RESIDENTIAL INFESTATION REPORTS
+
+infestation_monthly <- philly_311_bg %>%
+  st_drop_geometry() %>%
+  filter(
+    infestation,
+    !is.na(GEOID),
+    requested_datetime >= as.POSIXct("2016-11-01", tz = "UTC"),
+    requested_datetime < as.POSIXct("2021-01-01", tz = "UTC")
+  ) %>%
+  count(GEOID, month, name = "infestation_count")
+
+```
+
+
+```{r AGGREGATION and MODEL PANEL}
+
+block_group_months <- expand_grid(
+  GEOID = as.character(acs_bg$GEOID),
+  month = seq(
+    as.Date("2016-11-01"),
+    as.Date("2020-03-01"),
+    by = "month"
+  )
+)
+
+#  MODELING DATASET
+
+#311 AND ACS FEATURES
+
+model_panel <- block_group_months %>%
+  left_join(
+    infestation_monthly,
+    by = c("GEOID", "month")
+  ) %>%
+  left_join(
+    predictors_311_monthly,
+    by = c("GEOID", "month")
+  ) %>%
+  left_join(
+    acs_features,
+    by = "GEOID"
+  ) %>%
+  mutate(
+    infestation_count = replace_na(infestation_count, 0L),
+    across(starts_with("311_"), ~ replace_na(.x, 0L))
+  )
+
+#DEMOLITIONS 
+model_panel <- model_panel %>%
+  left_join(
+    demolition_bg_monthly,
+    by = c("GEOID", "month")
+  ) %>%
+  mutate(
+    across(
+      starts_with("demolition_"),
+      ~ replace_na(.x, 0)
+    )
+  )
+
+# DEMOLITION VIOLATION
+
+model_panel <- model_panel %>%
+  left_join(
+    demolition_violations_bg_monthly,
+    by = c("GEOID", "month")
+  ) %>%
+  mutate(
+    demolition_violation_count = replace_na(
+      demolition_violation_count, 0L
+    )
+  )
+
+# PROPERTY VIOLATIONS
+
+model_panel <- model_panel %>%
+  left_join(
+    violations_bg_monthly,
+    by = c("GEOID", "month")
+  ) %>%
+  mutate(
+    property_violation_count = replace_na(
+      property_violation_count, 0L
+    )
+  )
+
+# PERMITS
+
+model_panel <- model_panel %>%
+  left_join(
+    permits_bg_monthly,
+    by = c("GEOID", "month")
+  ) %>%
+  mutate(
+    permit_count = replace_na(permit_count, 0L)
+  )
+
+# COMMUNITY GARDENS
+
+model_panel <- model_panel %>%
+  left_join(
+    community_gardens_bg_count,
+    by = "GEOID"
+  ) %>%
+  mutate(
+    community_garden_count = replace_na(
+      community_garden_count, 0L
+    )
+  )
+
+# TRANSIT STOPS
+
+model_panel <- model_panel %>%
+  left_join(
+    transit_stops_bg_count,
+    by = "GEOID"
+  ) %>%
+  mutate(
+    transit_stop_count = replace_na(
+      transit_stop_count, 0L
+    )
+  )
+
+# COMBINED SEWER COVERAGE
+
+model_panel <- model_panel %>%
+  left_join(
+    combined_sewer_bg_features %>%
+      select(GEOID, combined_sewer_pct),
+    by = "GEOID"
+  )
+
+# ONE-MONTH LAGGED PREDICTORS (EXCLUDING STAGNANT PREDICTORS)
+
+model_panel_lagged <- model_panel %>%
+  arrange(GEOID, month) %>%
+  group_by(GEOID) %>%
+  mutate(
+    infestation_count_lag1 = lag(infestation_count),
+
+    across(
+  c(
+    starts_with("311_"),
+    starts_with("demolition_"),
+    property_violation_count,
+    permit_count
+  ),
+  ~ lag(.x, 1)
+)
+  ) %>%
+  ungroup() %>%
+  filter(!is.na(infestation_count_lag1))
+
+```
+
+# CREATING THE CHRONOLOGICAL SPLIT OF TRAINING AND TESTING DATA
+
+```{r TEST TRAIN SPLIT}
+# CHRONOLOGICAL TRAIN/TEST SPLIT
+
+model_train <- model_panel_lagged %>%
+  filter(month <= as.Date("2018-12-01"))
+
+model_validation <- model_panel_lagged %>%
+  filter(
+    month >= as.Date("2019-01-01"),
+    month <= as.Date("2019-12-01")
+  )
+
+model_test <- model_panel_lagged %>%
+  filter(month >= as.Date("2020-01-01"))
+
+```
+
+```{r IMPUTATION VALUES FOR MISSING ACS}
+# ACS IMPUTATION VALUES FROM TRAINING DATA TO FILL IN MISSING VALUES
+
+acs_imputation_values <- model_train %>%
+  summarise(
+    across(
+      c(
+        median_household_income,
+        rent_burden_rate,
+        average_household_size,
+        vacancy_rate,
+        renter_occupancy_rate,
+        multifamily_rate,
+        older_housing_rate,
+        overcrowding_rate,
+        unemployment_rate,
+        median_age
+      ),
+      ~ median(.x, na.rm = TRUE)
+    )
+  )
+
+# APPLY TO MISSING ACS
+
+acs_variables <- names(acs_imputation_values)
+
+impute_acs <- function(data) {
+  data %>%
+    mutate(
+      across(
+        all_of(acs_variables),
+        ~ replace_na(.x, acs_imputation_values[[cur_column()]])
+      )
+    )
+}
+
+model_train <- impute_acs(model_train)
+model_validation <- impute_acs(model_validation)
+model_test <- impute_acs(model_test)
+```
+
+#POISSON MODEL
+
+```{r MODEL EVALUATION METHOD}
+
+evaluate_models <- function(...) {
+
+  models <- list(...)
+
+  imap_dfr(models, function(model, model_name) {
+
+    predictions <- predict(
+      model,
+      newdata = model_validation,
+      type = "response"
+    )
+
+    actual <- model_validation$infestation_count
+
+    tibble(
+      model = model_name,
+      RMSE = sqrt(mean((actual - predictions)^2)),
+      MAE = mean(abs(actual - predictions))
+    )
+
+  }) %>%
+    mutate(
+      RMSE = round(RMSE, 3),
+      MAE = round(MAE, 3)
+    )
+}
+```
+
+```{r BASELINE}
+poisson_baseline <- glm(
+  infestation_count ~
+    property_violation_count +
+    demolition_total +
+    demolition_violation_count,
+  data = model_train,
+  family = poisson(link = "log")
+)
+```
+
+```{r MODEL 2 BASELINE + ACS CHARACTERISTICS}
+
+poisson_acs <- glm(
+  infestation_count ~
+    property_violation_count +
+    demolition_total +
+    demolition_violation_count +
+    median_household_income +
+    median_age +
+    average_household_size +
+    unemployment_rate +
+    vacancy_rate +
+    renter_occupancy_rate +
+    multifamily_rate +
+    older_housing_rate +
+    overcrowding_rate +
+    rent_burden_rate,
+  data = model_train,
+  family = poisson(link = "log")
+)
+```
+
+
+```{r  MODEL 3 ACS + 311 PREDICTORS + PERMITS}
+
+poisson_expanded <- glm(
+  infestation_count ~
+    property_violation_count +
+    demolition_total +
+    demolition_violation_count +
+    median_household_income +
+    median_age +
+    average_household_size +
+    unemployment_rate +
+    vacancy_rate +
+    renter_occupancy_rate +
+    multifamily_rate +
+    older_housing_rate +
+    overcrowding_rate +
+    rent_burden_rate +
+    `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
+    `311_ILLEGAL DUMPING` +
+    `311_SANITATION / DUMPSTER VIOLATION` +
+    `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
+    `311_MAINTENANCE COMPLAINT` +
+    `311_VACANT HOUSE OR COMMERCIAL` +
+    `311_CONSTRUCTION COMPLAINTS` +
+    `311_DEAD ANIMAL IN STREET` +
+    `311_HOMELESS ENCAMPMENT REQUEST` +
+    permit_count,
+  data = model_train,
+  family = poisson(link = "log")
+)
+```
+
+```{r MODEL 4: EXPANDED MODEL + PREVIOUS MONTH'S INFESTATION COUNT}
+
+poisson_lagged <- glm(
+  infestation_count ~
+    infestation_count_lag1 +
+    property_violation_count +
+    demolition_total +
+    demolition_violation_count +
+    median_household_income +
+    median_age +
+    average_household_size +
+    unemployment_rate +
+    vacancy_rate +
+    renter_occupancy_rate +
+    multifamily_rate +
+    older_housing_rate +
+    overcrowding_rate +
+    rent_burden_rate +
+    `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
+    `311_ILLEGAL DUMPING` +
+    `311_SANITATION / DUMPSTER VIOLATION` +
+    `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
+    `311_MAINTENANCE COMPLAINT` +
+    `311_VACANT HOUSE OR COMMERCIAL` +
+    `311_CONSTRUCTION COMPLAINTS` +
+    `311_DEAD ANIMAL IN STREET` +
+    `311_HOMELESS ENCAMPMENT REQUEST` +
+    permit_count,
+  data = model_train,
+  family = poisson(link = "log")
+)
+```
+
+```{r MODEL 5 LAGGED MODEL + SPATIAL PREDICTORS}
+
+poisson_spatial <- glm(
+  infestation_count ~
+    infestation_count_lag1 +
+    property_violation_count +
+    demolition_total +
+    demolition_violation_count +
+    median_household_income +
+    median_age +
+    average_household_size +
+    unemployment_rate +
+    vacancy_rate +
+    renter_occupancy_rate +
+    multifamily_rate +
+    older_housing_rate +
+    overcrowding_rate +
+    rent_burden_rate +
+    `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
+    `311_ILLEGAL DUMPING` +
+    `311_SANITATION / DUMPSTER VIOLATION` +
+    `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
+    `311_MAINTENANCE COMPLAINT` +
+    `311_VACANT HOUSE OR COMMERCIAL` +
+    `311_CONSTRUCTION COMPLAINTS` +
+    `311_DEAD ANIMAL IN STREET` +
+    `311_HOMELESS ENCAMPMENT REQUEST` +
+    permit_count +
+    community_garden_count +
+    transit_stop_count +
+    combined_sewer_pct,
+  data = model_train,
+  family = poisson(link = "log")
+)
+
+```
+
+
+```{r MODEL COMPARISON}
+#ADD TO EVERY TIME WE ADD A PREDICTOR TO THE MODEL
+validation_comparison <- evaluate_models(
+  "Baseline" = poisson_baseline,
+  "ACS Model" = poisson_acs,
+  "Expanded Model" = poisson_expanded,
+  "Lagged Model" = poisson_lagged,
+  "Spatial Model" = poisson_spatial
+)
+
+validation_comparison
+```
+
+#CHECKING FOR OVERDISPERSION AFETER ADDED INITIAL DATA
+
+```{r CHECK OVERDISPERSION}
+
+check_overdispersion <- function(model) {
+  sum(residuals(model, type = "pearson")^2) /
+    df.residual(model)
+}
+
+tibble(
+  model = c("Lagged Model", "Spatial Model"),
+  dispersion = c(
+    check_overdispersion(poisson_lagged),
+    check_overdispersion(poisson_spatial)
+  )
+)
+```
+#OVERDISPERSION CLOSE TO 1 SO SHOULD BE ABLE TO CONTINUE WITH POISSON
+
+```{r MORANS I SPATIAL AUTOCORRELATION}
+
+model_validation$residual <- model_validation$infestation_count -
+  predict(poisson_spatial, newdata = model_validation, type = "response")
+
+residuals_bg <- model_validation %>%
+  group_by(GEOID) %>%
+  summarise(
+    mean_residual = mean(residual),
+    .groups = "drop"
+  )
+
+residuals_bg_sf <- acs_bg %>%
+  select(GEOID, geometry) %>%
+  left_join(residuals_bg, by = "GEOID") %>%
+  filter(!is.na(mean_residual))
+
+neighbors <- poly2nb(residuals_bg_sf, queen = TRUE)
+
+weights <- nb2listw(
+  neighbors,
+  style = "W",
+  zero.policy = TRUE
+)
+
+moran.test(
+  residuals_bg_sf$mean_residual,
+  weights,
+  zero.policy = TRUE
+)
+```
+# STATISTICALLY SIGNIFIGANT MORANS I NEED TO ADD SPATIAL PREDICTORS
 
