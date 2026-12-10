@@ -830,7 +830,7 @@ message("Downloading 311 records for: ", start_text)
 
 months_to_download <- seq(
   as.Date("2016-11-01"),
-  as.Date("2026-11-01"),
+  as.Date("2020-4-01"),
   by = "month"
 )
 
@@ -1098,28 +1098,6 @@ infestation_monthly <- philly_311_bg %>%
     requested_datetime < as.POSIXct("2021-01-01", tz = "UTC")
   ) %>%
   count(GEOID, month, name = "infestation_count")
-
-# -------------------------------------------------------------------
-# REPORTING HABIT: HOW MUCH DOES EACH BLOCK GROUP CALL 311 IN GENERAL?
-# -------------------------------------------------------------------
-# Our outcome is infestation COMPLAINTS, not actual infestations.
-# Some neighborhoods call 311 a lot; others rarely call, even when
-# they have problems. To separate "has pests" from "reports pests,"
-# we measure each block group's general 311 calling habit.
-#
-# We count ALL 311 calls that are NOT infestation complaints
-# (so we're not using the outcome to predict itself).
-
-reporting_monthly <- philly_311_bg %>%
-  st_drop_geometry() %>%
-  filter(
-    !infestation,                 # exclude the outcome itself
-    !is.na(GEOID),                # keep only calls matched to a block group
-    requested_datetime >= as.POSIXct("2016-11-01", tz = "UTC"),
-    requested_datetime <  as.POSIXct("2021-01-01", tz = "UTC")
-  ) %>%
-  count(GEOID, month, name = "all_311_count")   # one row per block group per month
-
 ```
 
 
@@ -1459,9 +1437,7 @@ poisson_expanded <- glm(
     `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
     `311_MAINTENANCE COMPLAINT` +
     `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_CONSTRUCTION COMPLAINTS` +
     `311_DEAD ANIMAL IN STREET` +
-    `311_HOMELESS ENCAMPMENT REQUEST` +
     permit_count,
   data = model_train,
   family = poisson(link = "log")
@@ -1492,9 +1468,7 @@ poisson_lagged <- glm(
     `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
     `311_MAINTENANCE COMPLAINT` +
     `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_CONSTRUCTION COMPLAINTS` +
     `311_DEAD ANIMAL IN STREET` +
-    `311_HOMELESS ENCAMPMENT REQUEST` +
     permit_count,
   data = model_train,
   family = poisson(link = "log")
@@ -1525,9 +1499,7 @@ poisson_spatial <- glm(
     `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
     `311_MAINTENANCE COMPLAINT` +
     `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_CONSTRUCTION COMPLAINTS` +
     `311_DEAD ANIMAL IN STREET` +
-    `311_HOMELESS ENCAMPMENT REQUEST` +
     permit_count +
     community_garden_count +
     transit_stop_count +
@@ -1562,9 +1534,7 @@ poisson_food <- glm(
     `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
     `311_MAINTENANCE COMPLAINT` +
     `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_CONSTRUCTION COMPLAINTS` +
     `311_DEAD ANIMAL IN STREET` +
-    `311_HOMELESS ENCAMPMENT REQUEST` +
     permit_count +
     community_garden_count +
     transit_stop_count +
@@ -1590,75 +1560,6 @@ poisson_neighborhood <- update(
 
 summary(poisson_neighborhood)
 ```
-```{r MODEL 8 REPORTING-ADJUSTED}
-# -------------------------------------------------------------------
-# MODEL 8: MODEL 7 + REPORTING HABIT
-# -------------------------------------------------------------------
-# Same as Model 7, plus each block group's general 311 calling rate.
-# This lets the model account for the fact that some areas report
-# more than others, separately from the conditions that cause pests.
-
-poisson_reporting <- update(poisson_neighborhood, . ~ . + all_311_per1000)
-
-summary(poisson_reporting)
-```
-```{r EQUAL REPORTING SCENARIO}
-# -------------------------------------------------------------------
-# WHAT IF EVERY BLOCK GROUP REPORTED AT THE CITY AVERAGE?
-# -------------------------------------------------------------------
-# Idea: make two sets of predictions with the same model.
-#   1. pred_actual: uses each block group's REAL 311 calling rate
-#   2. pred_equal:  pretends EVERY block group calls 311 at the
-#                   citywide median rate
-#
-# Block groups that move UP the risk list under equal reporting
-# look risky based on conditions (vacancy, litter, old housing, etc.)
-# but call 311 less than average. These are the places where the
-# city is most likely MISSING real infestations.
-#
-# Caveat: general 311 volume isn't pure "habit." Areas with more
-# problems also generate more calls. So this is an approximation.
-
-# Citywide typical calling rate, from TRAINING data only (no peeking)
-city_avg_reporting <- median(model_train$all_311_per1000, na.rm = TRUE)
-
-equal_reporting <- model_validation %>%
-  mutate(
-    # Prediction using each block group's actual reporting rate
-    pred_actual = predict(poisson_reporting,
-                          newdata = model_validation,
-                          type = "response"),
-
-    # Prediction if every block group reported at the city average
-    pred_equal  = predict(poisson_reporting,
-                          newdata = mutate(model_validation,
-                                           all_311_per1000 = city_avg_reporting),
-                          type = "response")
-  ) %>%
-  # Average across 2019 months: one risk score per block group
-  group_by(GEOID) %>%
-  summarise(across(c(pred_actual, pred_equal), mean), .groups = "drop") %>%
-  mutate(
-    rank_actual = rank(-pred_actual),   # 1 = highest predicted risk
-    rank_equal  = rank(-pred_equal),
-    # Positive = block group moves UP the list when reporting is equalized
-    # (likely under-reported); negative = moves DOWN (likely over-reported)
-    rank_change = rank_actual - rank_equal
-  )
-
-# MAP: WHERE IS THE CITY LIKELY UNDER-COUNTING INFESTATIONS?
-acs_bg %>%
-  left_join(equal_reporting, by = "GEOID") %>%
-  ggplot() +
-  geom_sf(aes(fill = rank_change), color = NA) +
-  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b",
-                       midpoint = 0, name = "Rank change") +
-  theme_void() +
-  labs(
-    title = "Where infestations may be under-reported",
-    subtitle = "Red = rises in risk ranking when every block group reports at the city average"
-  )
-```
 
 ```{r MODEL COMPARISON}
 #ADD TO EVERY TIME WE ADD A PREDICTOR TO THE MODEL
@@ -1669,8 +1570,7 @@ validation_comparison <- evaluate_models(
   "Lagged Model" = poisson_lagged,
   "Spatial Model" = poisson_spatial,
   "Food Retail Model" = poisson_food,
-  "Neighborhood Model" = poisson_neighborhood,
-  "Reporting Model" = poisson_reporting
+  "Neighborhood Model" = poisson_neighborhood
 )
 
 validation_comparison
@@ -1687,14 +1587,13 @@ check_overdispersion <- function(model) {
 
 tibble(
   model = c("Lagged Model", "Spatial Model", "Food Retail Model",
-            "Neighborhood Model", "Reporting Model"),
+            "Neighborhood Model"),
   dispersion = c(
     check_overdispersion(poisson_lagged),
     check_overdispersion(poisson_spatial),
     check_overdispersion(poisson_food),
-    check_overdispersion(poisson_neighborhood),
-    check_overdispersion(poisson_reporting)
-  )
+    check_overdispersion(poisson_neighborhood)
+    )
 )
 ```
 #OVERDISPERSION CLOSE TO 1 SO SHOULD BE ABLE TO CONTINUE WITH POISSON
@@ -1921,9 +1820,8 @@ models <- list(
   "Lagged Model"        = poisson_lagged,
   "Spatial Model"       = poisson_spatial,
   "Food Retail Model"   = poisson_food,
-  "Neighborhood Model"  = poisson_neighborhood,
-  "Reporting Model" = poisson_reporting
-)
+  "Neighborhood Model"  = poisson_neighborhood
+  )
 
 capture_table <- map_dfr(models, capture_rate, .id = "model")
 
