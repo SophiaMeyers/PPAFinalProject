@@ -1284,7 +1284,6 @@ model_panel_lagged <- model_panel %>%
         pest_violation_count,
         other_violation_count,
         permit_count,
-        permit_count,
         all_311_count,      # NEW: use LAST month's calling habit,
         all_311_per1000     # NEW: so we only use info the city would have
       ),
@@ -1398,7 +1397,6 @@ evaluate_models <- function(...) {
 ```{r BASELINE}
 poisson_baseline <- glm(
   infestation_count ~
-    property_violation_count +
     demolition_total +
     demolition_violation_count,
   data = model_train,
@@ -1410,10 +1408,8 @@ poisson_baseline <- glm(
 
 poisson_acs <- glm(
   infestation_count ~
-    property_violation_count +
     demolition_total +
     demolition_violation_count +
-    median_household_income +
     median_age +
     average_household_size +
     unemployment_rate +
@@ -1421,8 +1417,7 @@ poisson_acs <- glm(
     renter_occupancy_rate +
     multifamily_rate +
     older_housing_rate +
-    overcrowding_rate +
-    rent_burden_rate,
+    overcrowding_rate, 
   data = model_train,
   family = poisson(link = "log")
 )
@@ -1433,10 +1428,8 @@ poisson_acs <- glm(
 
 poisson_expanded <- glm(
   infestation_count ~
-    property_violation_count +
     demolition_total +
     demolition_violation_count +
-    median_household_income +
     median_age +
     average_household_size +
     unemployment_rate +
@@ -1445,14 +1438,12 @@ poisson_expanded <- glm(
     multifamily_rate +
     older_housing_rate +
     overcrowding_rate +
-    rent_burden_rate +
     `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
     `311_ILLEGAL DUMPING` +
     `311_SANITATION / DUMPSTER VIOLATION` +
     `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
     `311_MAINTENANCE COMPLAINT` +
     `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_DEAD ANIMAL IN STREET` +
     permit_count,
   data = model_train,
   family = poisson(link = "log")
@@ -1460,117 +1451,23 @@ poisson_expanded <- glm(
 ```
 
 ```{r MODEL 4: EXPANDED MODEL + PREVIOUS MONTH'S INFESTATION COUNT}
-
-poisson_lagged <- glm(
-  infestation_count ~
-    infestation_count_lag1 +
-    property_violation_count +
-    demolition_total +
-    demolition_violation_count +
-    median_household_income +
-    median_age +
-    average_household_size +
-    unemployment_rate +
-    vacancy_rate +
-    renter_occupancy_rate +
-    multifamily_rate +
-    older_housing_rate +
-    overcrowding_rate +
-    rent_burden_rate +
-    `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
-    `311_ILLEGAL DUMPING` +
-    `311_SANITATION / DUMPSTER VIOLATION` +
-    `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
-    `311_MAINTENANCE COMPLAINT` +
-    `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_DEAD ANIMAL IN STREET` +
-    permit_count,
-  data = model_train,
-  family = poisson(link = "log")
-)
+poisson_lagged <- update(poisson_expanded, . ~ . + infestation_count_lag1)
 ```
 
-```{r MODEL 5 LAGGED MODEL + SPATIAL PREDICTORS}
-
-poisson_spatial <- glm(
-  infestation_count ~
-    infestation_count_lag1 +
-    property_violation_count +
-    demolition_total +
-    demolition_violation_count +
-    median_household_income +
-    median_age +
-    average_household_size +
-    unemployment_rate +
-    vacancy_rate +
-    renter_occupancy_rate +
-    multifamily_rate +
-    older_housing_rate +
-    overcrowding_rate +
-    rent_burden_rate +
-    `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
-    `311_ILLEGAL DUMPING` +
-    `311_SANITATION / DUMPSTER VIOLATION` +
-    `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
-    `311_MAINTENANCE COMPLAINT` +
-    `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_DEAD ANIMAL IN STREET` +
-    permit_count +
-    community_garden_count +
-    transit_stop_count +
-    combined_sewer_pct,
-  data = model_train,
-  family = poisson(link = "log")
-)
-
+```{r MODEL 5: EXPANDED MODEL + PREVIOUS MONTH'S INFESTATION COUNT, GARDEN, TRANSIT STOPS}
+poisson_spatial <- update(poisson_lagged, . ~ . + community_garden_count + transit_stop_count)
 ```
 
-```{r MODEL 6 SPATIAL MODEL + FOOD RETAIL}
-
-poisson_food <- glm(
-  infestation_count ~
-    infestation_count_lag1 +
-    property_violation_count +
-    demolition_total +
-    demolition_violation_count +
-    median_household_income +
-    median_age +
-    average_household_size +
-    unemployment_rate +
-    vacancy_rate +
-    renter_occupancy_rate +
-    multifamily_rate +
-    older_housing_rate +
-    overcrowding_rate +
-    rent_burden_rate +
-    `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
-    `311_ILLEGAL DUMPING` +
-    `311_SANITATION / DUMPSTER VIOLATION` +
-    `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
-    `311_MAINTENANCE COMPLAINT` +
-    `311_VACANT HOUSE OR COMMERCIAL` +
-    `311_DEAD ANIMAL IN STREET` +
-    permit_count +
-    community_garden_count +
-    transit_stop_count +
-    combined_sewer_pct +
-    lpss_per1000 +
-    hpss_per1000 +
-    low_food_access +
-    total_restaurants,
-  data = model_train,
-  family = poisson(link = "log")
-)
-
+```{r MODEL 6: EXPANDED MODEL + PREVIOUS MONTH'S INFESTATION COUNT, LOW FOOD ACCESS, TOTAL RESTS}
+poisson_food <- update(poisson_spatial, . ~ . + low_food_access + total_restaurants)
 summary(poisson_food)
-
 ```
 
 ```{r MODEL 7 FOOD RETAIL + BID, VACANCY, LITTER}
 
 poisson_neighborhood <- update(
   poisson_food,
-  . ~ . + bid_pct + vacant_bldg_count + litter_score
+  . ~ . + vacant_bldg_count
 )
 
 summary(poisson_neighborhood)
@@ -2491,5 +2388,56 @@ bind_rows(
                       "Complaints found", "Capture rate", "Found per 100 visits"),
         caption = "Deploying teams by model rank vs. by rank plus neighbors, 2019") %>%
   kable_styling()
+```
+```{r}
+final_model <- poisson_food   # change if your final model changes
+predictor_names <- all.vars(formula(final_model))[-1]
+
+# Poisson deviance on 2019: a finer-grained error measure (lower = better)
+val_deviance <- function(model, data = model_validation) {
+  mu <- predict(model, newdata = data, type = "response")
+  y  <- data$infestation_count
+  2 * sum(ifelse(y > 0, y * log(y / mu), 0) - (y - mu))
+}
+
+base_caught <- capture_rate(final_model)$reports_caught
+base_dev    <- val_deviance(final_model)
+
+# Refit without each predictor, one at a time
+drop_one_all <- map_dfr(predictor_names, function(v) {
+  m <- update(final_model, as.formula(paste0(". ~ . - `", v, "`")))
+  tibble(var            = v,
+         caught_without = capture_rate(m)$reports_caught,
+         dev_without    = val_deviance(m))
+}) %>%
+  mutate(
+    caught_change = base_caught - caught_without,   # + = predictor helps
+    dev_change    = dev_without - base_dev,         # + = predictor helps
+    effect = case_when(caught_change >=  3 ~ "Helps",
+                       caught_change <= -3 ~ "Hurts",
+                       TRUE                ~ "No clear difference"),
+    effect = factor(effect, levels = c("Helps", "No clear difference", "Hurts")),
+    label  = fct_reorder(nice_labels(var), caught_change)
+  )
+
+ggplot(drop_one_all, aes(caught_change, label, fill = effect)) +
+  annotate("rect", xmin = -2.5, xmax = 2.5, ymin = -Inf, ymax = Inf,
+           fill = "#f2f2f2") +
+  geom_col(width = 0.7) +
+  geom_vline(xintercept = 0, color = "#8a8a8a") +
+  scale_fill_manual(values = c("Helps" = col_blue,
+                               "No clear difference" = "#b3b3b3",
+                               "Hurts" = col_orng),
+                    drop = FALSE, name = NULL) +
+  labs(
+    title = "How much each predictor helps the model find complaints",
+    subtitle = sprintf(
+      "Complaints lost when the predictor is removed (2019; full model finds %d of 460).\nGray band = within about 2 complaints, likely noise.",
+      base_caught),
+    x = "Complaints the model finds because of this predictor",
+    y = NULL
+  ) +
+  theme_chart() +
+  theme(axis.text.y = element_text(size = 9, color = "#191919"))
 ```
 
