@@ -44,23 +44,6 @@ DATSETS THAT MIGHT WORK
 -(Resolved and added to model) Neighborhood food retail: geoid in 2010 version need to be compatible to 2020
 -Narcotics: 311 goes from 2016-2020 and narcotics is only 2025-2026 so they dont overlap at all. if we cn fix 311 api and find more recent data it can be added
 
-DATASETS THAT DONT WORK
--Business improvement districts: no polygon geometry
--Dumpsters: no coordinates
--Litter index: no geometry
-
-LIMITATION 
-- 
-
-DATASETS TO FIND/ADD (IDEAS!)
--
--
--
-
-QUESTIONS:
-- Our model is currently over-predicting everywhere.(AI says its because we capturing monthly but Infestations are generally seasonal) 
-
-
 #LOADING CSV AND GEOJSON DATA
 
 ```{r LOAD CSV DATA}
@@ -79,11 +62,6 @@ community_gardens <- read_csv(
   show_col_types = FALSE
 )
 
-demolitions <- read_csv(
-  file.path(data_dir, "demolitions.csv"),
-  show_col_types = FALSE
-)
-
 narcotics_hex_centroids <- read_csv(
   file.path(data_dir, "narcotics_hex_centroids.csv"),
   show_col_types = FALSE
@@ -97,21 +75,6 @@ neighborhood_food_retail <- read_csv(
 transit_stops <- read_csv(
   file.path(data_dir, "Transit_Stops.csv"),
   show_col_types = FALSE
-)
-
-combined_sewer_service_area <- st_read(
-  file.path(data_dir, "Combined_Sewer_Service_Area.geojson"),
-  quiet = TRUE
-)
-
-business_improvement_districts <- st_read(
-  file.path(data_dir, "BID_districts.geojson"),
-  quiet = TRUE
-)
-
-litter_index <- st_read(
-  file.path(data_dir, "Litter_Index.geojson"),
-  quiet = TRUE
 )
 
 vcnt_lot_indctrs <- st_read(
@@ -1423,10 +1386,9 @@ poisson_baseline <- glm(
 
 ```{r MODEL 2 BASELINE + ACS CHARACTERISTICS}
 
-poisson_acs <- glm(
-  infestation_count ~
-    demolition_total +
-    demolition_violation_count +
+poisson_acs <- update(
+  poisson_baseline,
+  . ~ . +
     median_age +
     average_household_size +
     unemployment_rate +
@@ -1434,36 +1396,22 @@ poisson_acs <- glm(
     renter_occupancy_rate +
     multifamily_rate +
     older_housing_rate +
-    overcrowding_rate, 
-  data = model_train,
-  family = poisson(link = "log")
+    overcrowding_rate
 )
 ```
 
 
 ```{r  MODEL 3 ACS + 311 PREDICTORS + PERMITS}
-
-poisson_expanded <- glm(
-  infestation_count ~
-    demolition_total +
-    demolition_violation_count +
-    median_age +
-    average_household_size +
-    unemployment_rate +
-    vacancy_rate +
-    renter_occupancy_rate +
-    multifamily_rate +
-    older_housing_rate +
-    overcrowding_rate +
+poisson_expanded <- update(
+  poisson_acs,
+  . ~ . +
     `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` +
     `311_ILLEGAL DUMPING` +
     `311_SANITATION / DUMPSTER VIOLATION` +
     `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL` +
     `311_MAINTENANCE COMPLAINT` +
     `311_VACANT HOUSE OR COMMERCIAL` +
-    permit_count,
-  data = model_train,
-  family = poisson(link = "log")
+    permit_count
 )
 ```
 
@@ -1488,6 +1436,14 @@ poisson_neighborhood <- update(
 )
 
 summary(poisson_neighborhood)
+```
+```{r MODEL 8 SECRET INGREDIENT}
+poisson_secret_ingredient <- update(
+  poisson_neighborhood,
+  . ~ . + pest_violation_count + other_violation_count
+)
+
+summary(poisson_secret_ingredient)
 ```
 
 ```{r MODEL COMPARISON}
@@ -1530,7 +1486,7 @@ tibble(
 ```{r MORANS I SPATIAL AUTOCORRELATION}
 
 model_validation$residual <- model_validation$infestation_count -
-  predict(poisson_food, newdata = model_validation, type = "response")
+  predict(poisson_neighborhood, newdata = model_validation, type = "response")
 residuals_bg <- model_validation %>%
   group_by(GEOID) %>%
   summarise(
@@ -1613,10 +1569,10 @@ model_test %>%
 
 ```{r MODEL VS LAST MONTH 2019}
 # SAME COMPARISON ON 2019 (12 MONTHS, MORE REPORTS)
-# poisson_food was trained on 2016-2018 only, so 2019 is unseen
+# poisson_neighborhood was trained on 2016-2018 only, so 2019 is unseen
 
 model_validation %>%
-  mutate(pred = predict(poisson_food, newdata = model_validation, type = "response")) %>%
+  mutate(pred = predict(poisson_neighborhood, newdata = model_validation, type = "response")) %>%
   group_by(month) %>%
   mutate(
     model_top = rank(-pred,                   ties.method = "first") <= n_top,
@@ -1749,7 +1705,8 @@ models <- list(
   "Lagged Model"        = poisson_lagged,
   "Spatial Model"       = poisson_spatial,
   "Food Retail Model"   = poisson_food,
-  "Neighborhood Model"  = poisson_neighborhood
+  "Neighborhood Model"  = poisson_neighborhood,
+  "Secret Ingredient Model" = poisson_secret_ingredient
   )
 
 capture_table <- map_dfr(models, capture_rate, .id = "model")
@@ -2300,7 +2257,7 @@ nice_labels <- function(x) {
 }
 
 # MODEL FOR THE COEFFICIENT COMPARISON
-final_model <- poisson_food
+final_model <- poisson_neighborhood
 
 # Predictors included in the full model
 predictor_names <- all.vars(formula(final_model))[-1]
@@ -2455,8 +2412,9 @@ bind_rows(
         caption = "Deploying teams by model rank vs. by rank plus neighbors, 2019") %>%
   kable_styling()
 ```
+
 ```{r}
-final_model <- poisson_food   # change if your final model changes
+final_model <- poisson_neighborhood  # change if your final model changes
 predictor_names <- all.vars(formula(final_model))[-1]
 
 # Poisson deviance on 2019: a finer-grained error measure (lower = better)
