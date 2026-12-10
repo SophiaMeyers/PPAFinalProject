@@ -25,6 +25,7 @@ library(spdep)
 library(here)
 ```
 
+
 ```{r PROJECT SETTINGS}
 # from 2016 to lat day of the current previous month
 start_date <- as.Date("2016-11-01")
@@ -118,6 +119,8 @@ vcnt_lot_indctrs <- st_read(
   quiet = TRUE
 )
 ```
+
+
 ```{r LOAD API ACS}
 
 ## LOADING before the other apis so I can use acs_bg to aggregate my other csv in the following cleaning steps
@@ -125,7 +128,7 @@ vcnt_lot_indctrs <- st_read(
 acs_variables_all <- load_variables(
   year = 2020,
   dataset = "acs5"
-)
+  )
 
 acs_topics <- c(
   "B01003", "B01002", "B11001", "B11017",
@@ -198,6 +201,8 @@ acs_bg <- get_acs(
   st_transform(crs_philly)
 
 ```
+
+
 ```{r ACS FEATURE CREATION}
 # CREATE ACS NEIGHBORHOOD FEATURES
 
@@ -1113,7 +1118,19 @@ infestation_monthly <- philly_311_bg %>%
     requested_datetime < as.POSIXct("2021-01-01", tz = "UTC")
   ) %>%
   count(GEOID, month, name = "infestation_count")
+
+# AGGREGATE ALL 311 CALLS FOR REPORTING HABIT
+
+reporting_monthly <- philly_311_bg %>%
+  st_drop_geometry() %>%
+  filter(
+    !is.na(GEOID),
+    requested_datetime >= as.POSIXct("2016-11-01", tz = "UTC"),
+    requested_datetime < as.POSIXct("2021-01-01", tz = "UTC")
+  ) %>%
+  count(GEOID, month, name = "all_311_count")
 ```
+
 
 
 ```{r AGGREGATION and MODEL PANEL}
@@ -2281,6 +2298,55 @@ nice_labels <- function(x) {
   out <- unname(predictor_labels[x])
   ifelse(is.na(out), x, out)   # falls back to the raw name if one is missing
 }
+
+# MODEL FOR THE COEFFICIENT COMPARISON
+final_model <- poisson_food
+
+# Predictors included in the full model
+predictor_names <- all.vars(formula(final_model))[-1]
+
+# Calculate standard deviations from the training data
+predictor_sd <- model_train %>%
+  summarise(across(all_of(predictor_names), ~ sd(.x, na.rm = TRUE))) %>%
+  pivot_longer(
+    everything(),
+    names_to = "var",
+    values_to = "sd"
+  )
+
+# Extract rate ratios and 95% confidence intervals
+get_effects <- function(model, version) {
+  broom::tidy(model, conf.int = TRUE) %>%
+    filter(term != "(Intercept)") %>%
+    rename(var = term) %>%
+    left_join(predictor_sd, by = "var") %>%
+    mutate(
+      rr = exp(estimate * sd),
+      lo = exp(conf.low * sd),
+      hi = exp(conf.high * sd),
+      version = version
+    ) %>%
+    select(var, rr, lo, hi, version)
+}
+
+# Effects in the full model
+full <- get_effects(final_model, "In the full model")
+
+# Fit each predictor separately
+alone <- map_dfr(predictor_names, function(v) {
+
+  single_formula <- as.formula(
+    paste0("infestation_count ~ `", v, "`")
+  )
+
+  single_model <- glm(
+    single_formula,
+    data = model_train,
+    family = poisson(link = "log")
+  )
+
+  get_effects(single_model, "On its own")
+})
 
 # --- Classify every estimate by its 95% interval ---
 classify <- function(lo, hi) {
