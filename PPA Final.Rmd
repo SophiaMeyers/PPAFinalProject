@@ -741,6 +741,7 @@ get_violations_month <- function(month_start) {
 
     query <- paste0(
       "SELECT cartodb_id, violationdate, casetype, ",
+      "violationcode, violationcodetitle, ",
       "caseprioritydesc, violationstatus, unit_type, ",
       "ST_Y(the_geom) AS lat, ST_X(the_geom) AS lng ",
       "FROM violations ",
@@ -876,6 +877,8 @@ violations_clean <- violations_raw %>%
     casetype = str_squish(as.character(casetype)),
     caseprioritydesc = str_squish(as.character(caseprioritydesc)),
     violationstatus = str_squish(as.character(violationstatus)),
+    violationcode = str_squish(as.character(violationcode)),
+    violationcodetitle = str_squish(str_to_upper(as.character(violationcodetitle))),
     unit_type = str_squish(as.character(unit_type)),
     lat = as.numeric(lat),
     lng = as.numeric(lng)
@@ -951,8 +954,20 @@ violations_bg <- st_join(
 violations_bg_monthly <- violations_bg %>%
   st_drop_geometry() %>%
   filter(!is.na(GEOID)) %>%
-  mutate(month = floor_date(violationdate, "month")) %>%
-  count(GEOID, month, name = "property_violation_count")
+  mutate(
+    month = floor_date(violationdate, "month"),
+    pest_violation = str_detect(
+      violationcodetitle,
+      "RODENT|INSECT|INFEST|PEST|VERMIN|RUBBISH|GARBAGE|ANIMAL|TRASH"   
+    )
+  ) %>%
+  group_by(GEOID, month) %>%
+  summarise(
+    property_violation_count = n(),                                   # all violations (Models 1-7)
+    pest_violation_count = sum(pest_violation, na.rm = TRUE),         # pest only
+    other_violation_count = property_violation_count - pest_violation_count,  # everything else
+    .groups = "drop"
+  )
 
 # PERMITS TO CENSUS BLOCK GROUPS
 
@@ -1163,14 +1178,11 @@ model_panel <- model_panel %>%
 # PROPERTY VIOLATIONS
 
 model_panel <- model_panel %>%
-  left_join(
-    violations_bg_monthly,
-    by = c("GEOID", "month")
-  ) %>%
+  left_join(violations_bg_monthly, by = c("GEOID", "month")) %>%
   mutate(
-    property_violation_count = replace_na(
-      property_violation_count, 0L
-    )
+    property_violation_count = replace_na(property_violation_count, 0L),
+    pest_violation_count = replace_na(pest_violation_count, 0L),
+    other_violation_count = replace_na(other_violation_count, 0L)
   )
 
 # PERMITS
@@ -1269,6 +1281,9 @@ model_panel_lagged <- model_panel %>%
         starts_with("311_"),
         starts_with("demolition_"),
         property_violation_count,
+        pest_violation_count,
+        other_violation_count,
+        permit_count,
         permit_count,
         all_311_count,      # NEW: use LAST month's calling habit,
         all_311_per1000     # NEW: so we only use info the city would have

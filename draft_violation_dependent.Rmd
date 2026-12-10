@@ -890,8 +890,6 @@ permits_raw <- request("https://phl.carto.com/api/v2/sql") |>
 permits_raw <- permits_raw$rows
 ```
 
-
-
 #CLEANING AND CONVERTING APIS
 
 
