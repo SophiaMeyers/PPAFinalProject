@@ -1639,7 +1639,7 @@ moran.test(
 final_train <- bind_rows(model_train, model_validation)
 
 poisson_final <- glm(
-  formula(poisson_food),
+  formula(poisson_neighborhood),
   data = final_train,
   family = poisson(link = "log")
 )
@@ -1705,7 +1705,7 @@ model_validation %>%
     last_month_list = sum(naive_caught) / sum(total_reports)
   )
 ```
-**In 2019 there were 460 pest reports. If the city had checked the 134 neighborhoods our model flagged each month, it would have found 80 of them. Checking the neighborhoods that complained the month before would have found 60. Same amount of work, 20 more reports caught.**
+**In 2019 there were 460 pest reports. If the city had checked the 134 neighborhoods our model flagged each month, it would have found 91 of them. Checking the neighborhoods that complained the month before would have found 60. Same amount of work, 31 more reports caught.**
 
 
 # SPATIAL CV
@@ -1842,3 +1842,639 @@ map_dfr(drop_one, capture_rate, .id = "model") %>%
   kable(digits = 3) %>%
   kable_styling()
 ```
+# VISUALIZING MODEL 7 (NEIGHBORHOOD MODEL) We can include this, but do not have to. It's been helpful for me with visualizing outcome
+
+The charts follow the data through the pipeline:
+the outcome -> the new predictors -> what the model learned -> how well it
+predicts -> where it is wrong -> how useful its ranked list is.
+
+```{r VIZ SETUP}
+# Extra packages: scales only (comes with ggplot2)
+library(scales)
+
+m7 <- poisson_neighborhood   # short name for Model 7
+
+# Colors (one blue scale for amounts, blue/red for over/under)
+seq_blue  <- c("#cce3fd", "#84b9f3", "#338ced", "#2370cd", "#1757ac", "#0e3d7e")
+col_blue  <- "#257de0"   # Model 7 / actual
+col_orng  <- "#f47230"   # comparison rule / predicted
+col_aqua  <- "#00b894"   # second comparison rule
+col_red   <- "#ec4647"
+col_mid   <- "#efefef"   # neutral gray
+col_ink2  <- "#666666"   # secondary text
+
+theme_chart <- function() {
+  theme_minimal(base_size = 11) +
+    theme(
+      panel.grid.minor   = element_blank(),
+      panel.grid.major   = element_line(color = "#e7e7e7", linewidth = 0.3),
+      axis.text          = element_text(color = col_ink2),
+      axis.title         = element_text(color = col_ink2),
+      plot.title         = element_text(face = "bold", color = "#191919"),
+      plot.subtitle      = element_text(color = col_ink2),
+      plot.caption       = element_text(color = col_ink2, hjust = 0),
+      legend.position    = "top",
+      legend.title       = element_blank()
+    )
+}
+
+theme_map <- function() {
+  theme_void(base_size = 11) +
+    theme(
+      plot.title    = element_text(face = "bold", color = "#191919"),
+      plot.subtitle = element_text(color = col_ink2),
+      plot.caption  = element_text(color = col_ink2, hjust = 0),
+      strip.text    = element_text(face = "bold", color = "#191919"),
+      legend.title  = element_text(color = col_ink2, size = 9)
+    )
+}
+
+# Block group shapes for every map
+bg_shapes <- acs_bg %>% select(GEOID)
+
+# Model 7's predictions for every 2019 row (2019 = data it was NOT trained on)
+val_m7 <- model_validation %>%
+  mutate(
+    pred_m7  = predict(m7, newdata = model_validation, type = "response"),
+    resid_m7 = infestation_count - pred_m7     # + = MORE complaints than predicted
+  )
+```
+
+## 1. The outcome over time
+
+How to read it: each point is the total number of residential infestation
+complaints in the whole city that month. The shaded bands show which months were
+used to train, validate and test. Look for a repeating seasonal shape.
+
+```{r VIZ 1 COMPLAINTS OVER TIME}
+monthly_totals <- model_panel %>%
+  group_by(month) %>%
+  summarise(complaints = sum(infestation_count), .groups = "drop")
+
+ggplot(monthly_totals, aes(month, complaints)) +
+  annotate("rect", xmin = as.Date("2019-01-01"), xmax = as.Date("2019-12-31"),
+           ymin = -Inf, ymax = Inf, fill = "#cce3fd", alpha = 0.5) +
+  annotate("rect", xmin = as.Date("2020-01-01"), xmax = as.Date("2020-03-31"),
+           ymin = -Inf, ymax = Inf, fill = "#fde3d6", alpha = 0.7) +
+  annotate("text", x = as.Date("2017-12-01"), y = Inf, vjust = 1.5,
+           label = "Train", color = col_ink2, size = 3.5) +
+  annotate("text", x = as.Date("2019-07-01"), y = Inf, vjust = 1.5,
+           label = "Validate", color = col_ink2, size = 3.5) +
+  annotate("text", x = as.Date("2020-02-10"), y = Inf, vjust = 1.5,
+           label = "Test", color = col_ink2, size = 3.5) +
+  geom_line(color = col_blue, linewidth = 0.8) +
+  geom_point(color = col_blue, size = 2) +
+  scale_x_date(date_breaks = "6 months", date_labels = "%b %Y") +
+  labs(
+    title = "Residential infestation complaints by month, citywide",
+    subtitle = "311 'Infestation Residential' requests, Nov 2016 - Mar 2020",
+    x = NULL, y = "Complaints"
+  ) +
+  theme_chart()
+```
+
+## 2. Where complaints happen
+
+How to read it: darker block groups had more complaints from 2016 to 2019.
+Most block groups had very few, so the colors are grouped into bins.
+
+```{r VIZ 2 COMPLAINT MAP}
+complaints_by_bg <- model_panel %>%
+  filter(month < as.Date("2020-01-01")) %>%
+  group_by(GEOID) %>%
+  summarise(total = sum(infestation_count), .groups = "drop") %>%
+  mutate(total_bin = cut(total,
+                         breaks = c(-Inf, 0, 1, 3, 6, 10, Inf),
+                         labels = c("0", "1", "2-3", "4-6", "7-10", "11+")))
+
+bg_shapes %>%
+  left_join(complaints_by_bg, by = "GEOID") %>%
+  ggplot() +
+  geom_sf(aes(fill = total_bin), color = NA) +
+  scale_fill_manual(values = seq_blue, na.value = col_mid, name = "Complaints") +
+  labs(
+    title = "Total residential infestation complaints, 2016-2019",
+    subtitle = "By 2020 census block group"
+  ) +
+  theme_map()
+```
+
+## 3. The three predictors Model 7 adds
+
+How to read it: each map ranks block groups from lowest (light) to highest
+(dark) on one predictor, so the three can share one color scale.
+Compare these patterns with the complaint map above.
+
+## 4. What the model learned
+
+How to read it: each dot is one predictor. The dot shows how much expected
+complaints change when that predictor goes up by one standard deviation
+(a "typical" difference between block groups). Right of the line = more
+complaints, left = fewer. Gray predictors have a 95% interval crossing 1,
+so their effect is not clearly different from zero.
+
+Why "per standard deviation": the raw coefficients are per 1 unit, and units
+differ (dollars, percent, counts), so they can't be compared directly.
+
+## 5. Predicted vs actual, month by month (2019)
+
+How to read it: the two lines are the city's actual complaints and Model 7's
+predicted total for each month of 2019. A gap that changes with the season
+means the model is missing a seasonal pattern.
+
+```{r VIZ 5 PREDICTED VS ACTUAL BY MONTH}
+monthly_fit <- val_m7 %>%
+  group_by(month) %>%
+  summarise(Actual = sum(infestation_count),
+            Predicted = sum(pred_m7), .groups = "drop") %>%
+  pivot_longer(-month, names_to = "series", values_to = "complaints")
+
+end_labels <- monthly_fit %>% filter(month == max(month))
+
+ggplot(monthly_fit, aes(month, complaints, color = series)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  geom_text(data = end_labels, aes(label = series),
+            hjust = -0.2, size = 3.5, show.legend = FALSE) +
+  scale_color_manual(values = c(Actual = col_blue, Predicted = col_orng)) +
+  scale_x_date(date_labels = "%b", date_breaks = "1 month",
+               expand = expansion(mult = c(0.02, 0.12))) +
+  labs(
+    title = "Model 7: predicted vs actual complaints by month, 2019",
+    x = NULL, y = "Complaints (citywide)"
+  ) +
+  theme_chart() +
+  theme(legend.position = "none")
+```
+
+## 6. Are the predictions the right size? (calibration)
+
+How to read it: block group-months are sorted into 10 equal groups by their
+prediction. Each dot compares the group's average prediction with its average
+actual complaints. Dots on the dashed line = right on average. Above the line =
+the model predicts too low; below = too high.
+
+```{r VIZ 6 CALIBRATION}
+calibration <- val_m7 %>%
+  mutate(decile = ntile(pred_m7, 10)) %>%
+  group_by(decile) %>%
+  summarise(mean_pred = mean(pred_m7),
+            mean_actual = mean(infestation_count), .groups = "drop")
+
+ggplot(calibration, aes(mean_pred, mean_actual)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "#c2c2c2") +
+  geom_line(color = col_blue, linewidth = 0.8) +
+  geom_point(color = col_blue, size = 2.5) +
+  geom_text(aes(label = decile), vjust = -1, size = 3, color = col_ink2) +
+  labs(
+    title = "Model 7 calibration, 2019",
+    subtitle = "Numbers = prediction decile (10 = highest predicted risk)",
+    x = "Average predicted complaints per block group-month",
+    y = "Average actual complaints"
+  ) +
+  theme_chart()
+```
+
+## 7. Predicted vs actual on the map (2019)
+
+How to read it: both maps use the same color scale. If the model is good, the
+two maps should look alike.
+
+```{r VIZ 7 PREDICTED VS ACTUAL MAPS}
+bg_fit <- val_m7 %>%
+  group_by(GEOID) %>%
+  summarise(`Actual complaints, 2019`           = sum(infestation_count),
+            `Model 7 expected complaints, 2019` = sum(pred_m7),
+            .groups = "drop") %>%
+  pivot_longer(-GEOID, names_to = "panel", values_to = "value") %>%
+  mutate(
+    panel = factor(panel, levels = c("Actual complaints, 2019",
+                                     "Model 7 expected complaints, 2019")),
+    # Same bins for both maps; expected values are rounded to whole complaints
+    bin = cut(value,
+              breaks = c(-Inf, 0.5, 1.5, 2.5, 4.5, Inf),
+              labels = c("0", "1", "2", "3-4", "5+"))
+  )
+
+bg_shapes %>%
+  inner_join(bg_fit, by = "GEOID") %>%
+  ggplot() +
+  geom_sf(aes(fill = bin), color = NA) +
+  facet_wrap(~ panel) +
+  scale_fill_manual(values = c("0"   = col_mid,
+                               "1"   = seq_blue[2],
+                               "2"   = seq_blue[3],
+                               "3-4" = seq_blue[5],
+                               "5+"  = seq_blue[6]),
+                    drop = FALSE, name = "Complaints in 2019") +
+  labs(title = "Where Model 7 expected complaints vs. where they happened, 2019",
+       subtitle = "Expected values rounded to whole complaints; gray = fewer than 0.5") +
+  theme_map() +
+  theme(legend.position = "bottom")
+```
+
+## 8. Where the model is wrong (residual map)
+
+How to read it: red block groups had MORE complaints than predicted (the model
+under-predicts there). Blue had FEWER (it over-predicts). Gray is about right.
+Clusters of one color mean the model is missing something about that area.
+
+```{r VIZ 8 RESIDUAL MAP}
+bg_resid <- val_m7 %>%
+  group_by(GEOID) %>%
+  summarise(actual   = sum(infestation_count),
+            expected = sum(pred_m7),
+            diff     = actual - expected,          # + = more complaints than expected
+            .groups  = "drop") %>%
+  mutate(diff_bin = cut(diff,
+                        breaks = c(-Inf, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, Inf),
+                        labels = c("3+ fewer than expected",
+                                   "2 fewer than expected",
+                                   "1 fewer than expected",
+                                   "About as expected",
+                                   "1 more than expected",
+                                   "2 more than expected",
+                                   "3+ more than expected")))
+
+# Blues for fewer, gray in the middle, reds for more
+div_cols <- rev(RColorBrewer::brewer.pal(7, "RdBu"))
+div_cols[4] <- col_mid
+
+bg_shapes %>%
+  left_join(bg_resid, by = "GEOID") %>%
+  ggplot() +
+  geom_sf(aes(fill = diff_bin), color = NA) +
+  scale_fill_manual(values = setNames(div_cols, levels(bg_resid$diff_bin)),
+                    drop = FALSE, na.value = "white", name = NULL) +
+  labs(
+    title = "Where Model 7 missed in 2019",
+    subtitle = "Actual complaints minus expected complaints, rounded to whole complaints\nRed = the model under-predicted; blue = it over-predicted"
+  ) +
+  theme_map()
+```
+
+## 9. How useful is the ranked list? (capture curve)
+
+How to read it: move right along the x-axis and the City inspects more block
+groups each month. The y-axis shows what share of that month's complaints
+happen in the block groups it inspected. Higher lines are better. The dashed
+diagonal is picking block groups at random. The vertical line marks the 10%
+used in the report.
+
+Two comparison rules are shown:
+- Last month's complaints (the rule in your report)
+- Complaints over the past 12 months (a tougher, fairer comparison)
+
+```{r VIZ 9 CAPTURE CURVE}
+# Complaints in each block group over the previous 12 months
+past12 <- model_panel %>%
+  arrange(GEOID, month) %>%
+  group_by(GEOID) %>%
+  mutate(cs = cumsum(infestation_count),
+         past12_count = lag(cs, 1, default = 0) - lag(cs, 13, default = 0)) %>%
+  ungroup() %>%
+  select(GEOID, month, past12_count)
+
+val_m7 <- val_m7 %>% left_join(past12, by = c("GEOID", "month"))
+
+capture_curve <- function(data, score_col, shares = seq(0.01, 0.5, by = 0.01)) {
+  n_bg <- n_distinct(data$GEOID)
+  map_dfr(shares, function(s) {
+    n_flag <- round(n_bg * s)
+    data %>%
+      group_by(month) %>%
+      mutate(flag = rank(-.data[[score_col]], ties.method = "first") <= n_flag) %>%
+      ungroup() %>%
+      summarise(share_flagged = s,
+                share_caught  = sum(infestation_count[flag]) / sum(infestation_count))
+  })
+}
+
+curves <- bind_rows(
+  capture_curve(val_m7, "pred_m7")                %>% mutate(rule = "Model 7"),
+  capture_curve(val_m7, "past12_count")           %>% mutate(rule = "Past 12 months' complaints"),
+  capture_curve(val_m7, "infestation_count_lag1") %>% mutate(rule = "Last month's complaints")
+) %>%
+  mutate(rule = factor(rule, levels = c("Model 7", "Past 12 months' complaints",
+                                        "Last month's complaints")))
+
+ggplot(curves, aes(share_flagged, share_caught, color = rule)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "#c2c2c2") +
+  geom_vline(xintercept = 0.10, color = "#c2c2c2") +
+  geom_line(linewidth = 0.8) +
+  scale_color_manual(values = c(col_blue, col_aqua, col_orng)) +
+  scale_x_continuous(labels = percent) +
+  scale_y_continuous(labels = percent, limits = c(0, 1)) +
+  labs(
+    title = "Share of 2019 complaints found, by share of block groups inspected",
+    subtitle = "Each month, inspect the top-ranked block groups under each rule",
+    x = "Block groups inspected each month",
+    y = "Complaints found"
+  ) +
+  theme_chart()
+```
+
+## 10. One month on the map: hits and misses
+
+How to read it: the model flags its top 10% of block groups for July 2019.
+- Dark blue: flagged and had a complaint (a hit)
+- Light blue: flagged but no complaint
+- Red: had a complaint but was not flagged (a miss)
+
+Change `show_month` to look at a different month.
+
+```{r VIZ 10 HITS AND MISSES MAP}
+show_month <- as.Date("2019-07-01")
+n_flag <- round(n_distinct(val_m7$GEOID) * 0.10)
+
+one_month <- val_m7 %>%
+  filter(month == show_month) %>%
+  mutate(
+    flagged = rank(-pred_m7, ties.method = "first") <= n_flag,
+    result = case_when(
+      flagged  & infestation_count > 0 ~ "Flagged, had a complaint",
+      flagged                          ~ "Flagged, no complaint",
+      infestation_count > 0            ~ "Not flagged, had a complaint",
+      TRUE                             ~ "Not flagged, no complaint"
+    )
+  )
+
+bg_shapes %>%
+  left_join(one_month %>% select(GEOID, result), by = "GEOID") %>%
+  ggplot() +
+  geom_sf(aes(fill = result), color = "white", linewidth = 0.05) +
+  scale_fill_manual(values = c(
+    "Flagged, had a complaint"     = "#1757ac",
+    "Flagged, no complaint"        = "#9dc8f7",
+    "Not flagged, had a complaint" = col_red,
+    "Not flagged, no complaint"    = col_mid
+  ), na.value = "white", name = NULL) +
+  labs(
+    title = paste("Model 7's top 10% vs actual complaints,", format(show_month, "%B %Y"))
+  ) +
+  theme_map()
+```
+```{r}
+n_flag <- round(n_distinct(val_m7$GEOID) * 0.10)
+
+# Which block groups the model flagged each month of 2019
+flags_2019 <- val_m7 %>%
+  group_by(month) %>%
+  mutate(flagged = rank(-pred_m7, ties.method = "first") <= n_flag) %>%
+  ungroup() %>%
+  transmute(GEOID, month = as.Date(month), flagged)
+
+# 2019 complaints the model missed, at their real locations
+misses_2019 <- philly_311_bg %>%
+  filter(infestation, !is.na(GEOID),
+         requested_datetime >= as.POSIXct("2019-01-01", tz = "UTC"),
+         requested_datetime <  as.POSIXct("2020-01-01", tz = "UTC")) %>%
+  mutate(month = as.Date(month)) %>%
+  left_join(flags_2019, by = c("GEOID", "month")) %>%
+  filter(!(flagged %in% TRUE))
+
+# Half-mile hexagons touching the city (CRS 2272 is in feet)
+city <- st_union(bg_shapes)
+hex <- st_make_grid(bg_shapes, cellsize = 2640, square = FALSE) %>%
+  st_sf()
+hex <- hex[lengths(st_intersects(hex, city)) > 0, ] %>%
+  mutate(hex_id = row_number())
+
+# Count misses in each hexagon
+hex_counts <- hex %>%
+  mutate(misses = lengths(st_intersects(hex, misses_2019)))
+
+# Getis-Ord Gi* hot spot test
+nb_hex <- poly2nb(hex_counts, queen = FALSE)
+lw_hex <- nb2listw(include.self(nb_hex), style = "B", zero.policy = TRUE)
+
+hex_counts <- hex_counts %>%
+  mutate(
+    gi = as.numeric(localG(misses, lw_hex, zero.policy = TRUE)),
+    hotspot = case_when(
+      gi > 2.58 ~ "Hot spot (99% confidence)",
+      gi > 1.96 ~ "Hot spot (95% confidence)",
+      gi > 1.65 ~ "Hot spot (90% confidence)",
+      TRUE      ~ "Not significant"
+    ),
+    hotspot = factor(hotspot, levels = c("Hot spot (99% confidence)",
+                                         "Hot spot (95% confidence)",
+                                         "Hot spot (90% confidence)",
+                                         "Not significant"))
+  )
+
+ggplot(hex_counts) +
+  geom_sf(aes(fill = hotspot), color = "white", linewidth = 0.1) +
+  geom_sf(data = districts, fill = NA, color = "#666666", linewidth = 0.3) +
+  geom_sf(data = city, fill = NA, color = "#444444", linewidth = 0.4) +
+  scale_fill_manual(values = c("Hot spot (99% confidence)" = "#b2182b",
+                               "Hot spot (95% confidence)" = "#ef8a62",
+                               "Hot spot (90% confidence)" = "#fddbc7",
+                               "Not significant"           = "#f2f2f2"),
+                    drop = FALSE, name = NULL) +
+  labs(title = "Clusters of complaints Model 7 missed, 2019",
+       subtitle = "Getis-Ord Gi* on half-mile hexagons; outlines are planning districts") +
+  theme_map()
+```
+
+## 11. Errors by income
+
+How to read it: for each quarter of block groups by median income, the bars
+compare actual 2019 complaints with Model 7's prediction. If the orange bar
+is shorter than the blue bar, the model under-predicts for that group, and
+those households are more likely to be left off the list.
+
+```{r VIZ 11 ERRORS BY INCOME}
+income_cuts <- quantile(val_m7$median_household_income, c(0, .25, .5, .75, 1), na.rm = TRUE)
+
+by_income <- val_m7 %>%
+  mutate(income_group = cut(median_household_income, breaks = income_cuts,
+                            labels = c("Lowest", "Low-middle", "High-middle", "Highest"),
+                            include.lowest = TRUE)) %>%
+  group_by(income_group) %>%
+  summarise(Actual = sum(infestation_count),
+            Predicted = sum(pred_m7), .groups = "drop") %>%
+  pivot_longer(-income_group, names_to = "series", values_to = "complaints")
+
+ggplot(by_income, aes(income_group, complaints, fill = series)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+  geom_text(aes(label = round(complaints)),
+            position = position_dodge(width = 0.75), vjust = -0.4,
+            size = 3.2, color = col_ink2) +
+  scale_fill_manual(values = c(Actual = col_blue, Predicted = col_orng)) +
+  labs(
+    title = "Model 7: actual vs predicted complaints by income, 2019",
+    subtitle = "Block groups split into quarters by median household income",
+    x = "Median household income", y = "Complaints"
+  ) +
+  theme_chart()
+```
+
+
+```{r}
+predictor_labels <- c(
+  # Complaint history and city records (previous month)
+  infestation_count_lag1     = "Infestation complaints, last month",
+  property_violation_count   = "L&I property violations",
+  demolition_total           = "Demolition permits",
+  demolition_violation_count = "Demolition violation cases",
+  permit_count               = "Building permits",
+
+  # 311 requests (previous month)
+  `311_RUBBISH/RECYCLABLE MATERIAL COLLECTION` = "311: Missed trash or recycling",
+  `311_ILLEGAL DUMPING`                        = "311: Illegal dumping",
+  `311_SANITATION / DUMPSTER VIOLATION`        = "311: Sanitation or dumpster violation",
+  `311_MAINTENANCE RESIDENTIAL OR COMMERCIAL`  = "311: Property maintenance",
+  `311_MAINTENANCE COMPLAINT`                  = "311: Maintenance complaint",
+  `311_VACANT HOUSE OR COMMERCIAL`             = "311: Vacant property",
+  `311_DEAD ANIMAL IN STREET`                  = "311: Dead animal in street",
+
+  # People and income (census)
+  median_household_income = "Median household income",
+  median_age              = "Median age",
+  average_household_size  = "Average household size",
+  unemployment_rate       = "Unemployment rate",
+  rent_burden_rate        = "Renters paying 30%+ of income on rent",
+
+  # Housing (census)
+  vacancy_rate          = "Vacant homes (%)",
+  renter_occupancy_rate = "Renter-occupied homes (%)",
+  multifamily_rate      = "Apartment buildings, 2+ units (%)",
+  rowhouse_rate         = "Rowhouses (%)",
+  older_housing_rate    = "Homes built before 1940 (%)",
+  postwar_housing_rate  = "Homes built 1940-1959 (%)",
+  overcrowding_rate     = "Overcrowded homes (%)",
+
+  # Neighborhood features
+  community_garden_count = "Community gardens",
+  transit_stop_count     = "Transit stops",
+  combined_sewer_pct     = "Area on combined sewer (%)",
+  lpss_per1000           = "Low-produce stores per 1,000 residents",
+  hpss_per1000           = "High-produce stores per 1,000 residents",
+  low_food_access        = "Low food access area",
+  total_restaurants      = "Restaurants",
+  bid_pct                = "Area in a business district (%)",
+  vacant_bldg_count      = "Vacant buildings",
+  litter_score           = "Litter score",
+
+  # Reporting and history (Models 8-9)
+  all_311_per1000 = "All 311 calls per 1,000 residents",
+  infest_m2to3    = "Infestation complaints, 2-3 months ago",
+  infest_m4to12   = "Infestation complaints, 4-12 months ago",
+  nbr_past12      = "Neighbors' complaints, past 12 months"
+)
+
+nice_labels <- function(x) {
+  x   <- as.character(x)
+  out <- unname(predictor_labels[x])
+  ifelse(is.na(out), x, out)   # falls back to the raw name if one is missing
+}
+
+# --- Classify every estimate by its 95% interval ---
+classify <- function(lo, hi) {
+  case_when(lo > 1 ~ "Raises complaints",
+            hi < 1 ~ "Lowers complaints",
+            TRUE   ~ "No clear effect")
+}
+
+dir_levels <- c("Raises complaints", "No clear effect", "Lowers complaints")
+
+# Group rows by what the FULL model says
+row_groups <- full %>%
+  transmute(var, group = factor(classify(lo, hi), levels = dir_levels))
+
+order_vars <- full %>% arrange(rr) %>% pull(var)
+
+both <- bind_rows(alone, full) %>%
+  mutate(direction = factor(classify(lo, hi), levels = dir_levels)) %>%
+  inner_join(row_groups, by = "var") %>%
+  mutate(var     = factor(var, levels = order_vars),
+         version = factor(version, levels = c("On its own", "In the full model")))
+
+nice_labels <- function(x) {
+  x %>% str_replace("^311_", "311: ") %>%
+    str_replace_all("_", " ") %>% str_to_sentence()
+}
+
+ggplot(both, aes(x = rr, y = var, color = direction)) +
+  geom_vline(xintercept = 1, color = "#c2c2c2") +
+  geom_linerange(aes(xmin = lo, xmax = hi), linewidth = 0.7) +
+  geom_point(size = 2.5) +
+  facet_grid(group ~ version, scales = "free_y", space = "free_y") +
+  scale_x_log10() +
+  scale_y_discrete(labels = nice_labels) +
+  scale_color_manual(values = c("Raises complaints" = col_red,
+                                "No clear effect"   = "#b3b3b3",
+                                "Lowers complaints" = col_blue),
+                     drop = FALSE) +
+  labs(title = "Which predictors raise or lower infestation complaints",
+       subtitle = "Rate ratio per 1 SD increase, with 95% interval. Rows grouped by the 
+full model's result.",
+       x = "Rate ratio (log scale; 1 = no change)", y = NULL) +
+  theme_chart() +
+  theme(strip.text.y = element_text(angle = 0, hjust = 0, face = "bold"),
+        strip.text.x = element_text(face = "bold"),
+        panel.spacing.y = unit(1, "lines"),
+        axis.text.y = element_text(size = 7, angle = 30, hjust = 1, color = "#191919"))
+```
+
+```{r}
+geoid_order <- bg_shapes$GEOID
+nb_bg <- poly2nb(bg_shapes, queen = FALSE)
+n_bg <- length(geoid_order)
+
+# Block groups plus every block group touching them
+with_neighbors <- function(geoids) {
+  idx  <- match(geoids, geoid_order)
+  nbrs <- unlist(nb_bg[idx])
+  nbrs <- nbrs[nbrs > 0]
+  geoid_order[unique(c(idx, nbrs))]
+}
+
+# Simulate one deployment strategy over every month of 2019
+evaluate_deployment <- function(seed_share, add_neighbors, data = val_m7) {
+  n_seed <- round(n_bg * seed_share)
+  data %>%
+    group_by(month) %>%
+    group_modify(~ {
+      seeds   <- .x$GEOID[rank(-.x$pred_m7, ties.method = "first") <= n_seed]
+      covered <- if (add_neighbors) with_neighbors(seeds) else seeds
+      tibble(bgs_covered = length(covered),
+             complaints  = sum(.x$infestation_count),
+             caught      = sum(.x$infestation_count[.x$GEOID %in% covered]))
+    }) %>%
+    ungroup() %>%
+    summarise(bgs_per_month  = round(mean(bgs_covered)),
+              share_of_city  = mean(bgs_covered) / n_bg,
+              complaints_found = sum(caught),
+              capture_rate   = sum(caught) / sum(complaints),
+              found_per_100_visits = 100 * sum(caught) / sum(bgs_covered))
+}
+
+# A and B
+strat_A <- evaluate_deployment(0.10, FALSE)
+strat_B <- evaluate_deployment(0.10, TRUE)
+
+# C: same area as B, but ranked only
+strat_C <- evaluate_deployment(strat_B$share_of_city, FALSE)
+
+# D: find the number of seeds whose neighborhoods add up to about 10% of the city
+seed_grid <- seq(0.005, 0.08, by = 0.0025)
+coverage  <- map_dbl(seed_grid, ~ evaluate_deployment(.x, TRUE)$share_of_city)
+best_seed <- seed_grid[which.min(abs(coverage - 0.10))]
+strat_D   <- evaluate_deployment(best_seed, TRUE)
+
+bind_rows(
+  "A. Top 10% only"                    = strat_A,
+  "B. Top 10% + neighbors"             = strat_B,
+  "C. Same area as B, ranked only"     = strat_C,
+  "D. Same effort as A, clustered"     = strat_D,
+  .id = "strategy"
+) %>%
+  kable(digits = 3,
+        col.names = c("Strategy", "Block groups per month", "Share of city",
+                      "Complaints found", "Capture rate", "Found per 100 visits"),
+        caption = "Deploying teams by model rank vs. by rank plus neighbors, 2019") %>%
+  kable_styling()
+```
+
