@@ -3,45 +3,91 @@ title: "Predicting Future Infestations in Philadelphia"
 subtitle: "MUSA 5080 Public Policy Analytics: Final Challenge"
 author: "Sara Cerami, Gautami Kasat, Tegan Lochner, Sophia Meyers"
 date: "December 11, 2026"
-output:
-  html_document:
+format:
+  html:
     toc: true
-    toc_float:
-      collapsed: true
-      smooth_scroll: true
-    toc_depth: 2
-    code_folding: hide
-    theme: readable
+    toc-location: left
+    toc-depth: 2
+    code-fold: true
+    theme: cosmo
+    embed-resources: true
 ---
 
 # EXECUTIVE SUMMARY
 
-**In 2019 there were 460 pest reports. If the city had checked the 134 neighborhoods our model flagged each month, it would have found 91 of them. Checking the neighborhoods that complained the month before would have found 60. Same amount of work, 31 more reports caught.**
+**In 2019 there were 460 pest reports. If the city had checked the 134
+neighborhoods our model flagged each month, it would have found 91 of
+them. Checking the neighborhoods that complained the month before would
+have found 60. Same amount of work, 31 more reports caught.**
 
-Philadelphia City Council passed a resolution in October of this year, declaring a public-health and quality of life emergency over severe rat infestations. The resolution calls on the departments of public health, licenses and inspections, and sanitation to work together to solve the issue. The City also hired its first dedicated Rat Abatement Manager. Philadelphia now has the direction, infrastructure, and resources to address the issue, they just don’t have the best data. What if instead of guessing where to deploy resources, the City could pinpoint the precise location of the complaints before they are made? Our data tool predicts residential infestation complaints so the City can address infestations proactively. This approach will:
+Philadelphia City Council passed a resolution in October of this year,
+declaring a public-health and quality of life emergency over severe rat
+infestations. The resolution calls on the departments of public health,
+licenses and inspections, and sanitation to work together to solve the
+issue. The City also hired its first dedicated Rat Abatement Manager.
+Philadelphia now has the direction, infrastructure, and resources to
+address the issue, they just don’t have the best data. What if instead
+of guessing where to deploy resources, the City could pinpoint the
+precise location of the complaints before they are made? Our data tool
+predicts residential infestation complaints so the City can address
+infestations proactively. This approach will:
 
 - Save scarce city resources.
 - Mitigate public health risks associated with infestations.
 - Ensure safe and habitable units for renters.
 
-The tool predicts the complaint location at the start of each month using information from the prior months in the 311 infestation complaint data. The model then produces a list of ~134 block groups (10% of total block groups) with the highest rate of complaints. These are the block groups that should be prioritized for intervention. 
+The tool predicts the complaint location at the start of each month
+using information from the prior months in the 311 infestation complaint
+data. The model then produces a list of \~134 block groups (10% of total
+block groups) with the highest rate of complaints. These are the block
+groups that should be prioritized for intervention.
 
-# EXPLORATORY ANALYSIS & DATA CLEANING DECISIONS 
+# EXPLORATORY ANALYSIS & DATA CLEANING DECISIONS
 
-We began by brainstorming issues the City of Philadelphia faces and data-driven approaches that could contribute to an effective solution. This included addressing the travel of illegal drugs across the city, fatal crashes where vital organs can be saved for donations, and stoplight timing to improve the flow of traffic and reduce speeding. Ultimately, after sifting through the data available on OpenDataPhilly and researching what variables we would need to build each model effectively, we decided on predicting residential pest infestation complaints in Philadelphia. 
+We began by brainstorming issues the City of Philadelphia faces and
+data-driven approaches that could contribute to an effective solution.
+This included addressing the travel of illegal drugs across the city,
+fatal crashes where vital organs can be saved for donations, and
+stoplight timing to improve the flow of traffic and reduce speeding.
+Ultimately, after sifting through the data available on OpenDataPhilly
+and researching what variables we would need to build each model
+effectively, we decided on predicting residential pest infestation
+complaints in Philadelphia.
 
-The dependent variable is the number of infestation 311 calls per block group in a given month. Each model adds new predictors to the previous model. The predictors we selected are last month's infestation complaints; last month's demolition permits, demolition violation cases, building permits, and six categories of 311 requests (missed trash/recycling, illegal dumping, sanitation/dumpster violations, two types of maintenance complaints, and vacant properties); eight census measures (median age, household size, unemployment, vacancy, renter occupancy, multifamily housing, pre-1940 housing, and overcrowding); and five fixed neighborhood features (community gardens, transit stops, low food access, restaurants, and vacant buildings).
+The dependent variable is the number of infestation 311 calls per block
+group in a given month. Each model adds new predictors to the previous
+model. The predictors we selected are last month's infestation
+complaints; last month's demolition permits, demolition violation cases,
+building permits, and six categories of 311 requests (missed
+trash/recycling, illegal dumping, sanitation/dumpster violations, two
+types of maintenance complaints, and vacant properties); eight census
+measures (median age, household size, unemployment, vacancy, renter
+occupancy, multifamily housing, pre-1940 housing, and overcrowding); and
+five fixed neighborhood features (community gardens, transit stops, low
+food access, restaurants, and vacant buildings).
 
-It is crucial to remember that the term “predictor” does not mean causation. While building this model we are under no assumption that any of the predictors (aka variables) are the cause of increased infestations in Philadelphia buildings. We are simply try to spatially correlate where some of these predictors occur with where infestations may occur. Correlation does not equal causation. 
+It is crucial to remember that the term “predictor” does not mean
+causation. While building this model we are under no assumption that any
+of the predictors (aka variables) are the cause of increased
+infestations in Philadelphia buildings. We are simply try to spatially
+correlate where some of these predictors occur with where infestations
+may occur. Correlation does not equal causation.
 
-In order to use all of these data sets we had to constrain the data from 2016-2020. All of the ACS data is from the five year American Community Survey, which covers 2015 - 2020. Furthermore, for many of the datasets we decided to drop the na values, mutate some of the columns to create variables that would work in a model, and join the data with spatial data so that each point had a location. 
+In order to use all of these data sets we had to constrain the data from
+2016-2020. All of the ACS data is from the five year American Community
+Survey, which covers 2015 - 2020. Furthermore, for many of the datasets
+we decided to drop the na values, mutate some of the columns to create
+variables that would work in a model, and join the data with spatial
+data so that each point had a location.
 
-We cleaned the data to ensure it was usable with the following strategies: 
+We cleaned the data to ensure it was usable with the following
+strategies:
 
 - parsed request dates
 - standardized the service names (uppercase, trimmed spaces)
 - removed duplicate records
-- dropped records with no date, no coordinates, or coordinates outside the Philadelphia area
+- dropped records with no date, no coordinates, or coordinates outside
+  the Philadelphia area
 
 ```{r SETUP}
 knitr::opts_chunk$set(warning = FALSE, message = FALSE)
@@ -58,7 +104,6 @@ library(here)
 library(scales)
 ```
 
-
 ```{r PROJECT SETTINGS}
 # from 2016 to lat day of the current previous month
 start_date <- as.Date("2016-11-01")
@@ -74,8 +119,11 @@ crs_philly <- 2272
 ## DATSETS THAT MIGHT WORK
 
 - CERT rental suitability: Geocoding or parcel join issue
-- (Resolved and added to model) Neighborhood food retail: geoid in 2010 version need to be compatible to 2020
-- Narcotics: 311 goes from 2016-2020 and narcotics is only 2025-2026 so they dont overlap at all. if we cn fix 311 api and find more recent data it can be added
+- (Resolved and added to model) Neighborhood food retail: geoid in 2010
+  version need to be compatible to 2020
+- Narcotics: 311 goes from 2016-2020 and narcotics is only 2025-2026 so
+  they dont overlap at all. if we cn fix 311 api and find more recent
+  data it can be added
 
 ## LOADING CSV AND GEOJSON DATA
 
@@ -127,7 +175,6 @@ combined_sewer_service_area <- st_read(find_data("sewer.*\\.geojson$"), quiet = 
 business_improvement_districts <- st_read(find_data("improvement|bid.*\\.geojson$"), quiet = TRUE)
 litter_index <- st_read(find_data("litter.*\\.geojson$"), quiet = TRUE)
 ```
-
 
 ```{r LOAD API ACS}
 
@@ -209,7 +256,6 @@ acs_bg <- get_acs(
   st_transform(crs_philly)
 
 ```
-
 
 ```{r ACS FEATURE CREATION}
 # CREATE ACS NEIGHBORHOOD FEATURES
@@ -375,8 +421,6 @@ community_gardens_bg_count <- community_gardens_bg %>%
   count(GEOID, name = "community_garden_count")
 ```
 
-
-
 ```{r CLEAN TRANSIT}
 # Clean TRANSIT STOPS
 transit_stops_clean <- transit_stops %>%
@@ -419,7 +463,6 @@ transit_stops_bg_count <- transit_stops_bg %>%
   filter(!is.na(GEOID)) %>%
   count(GEOID, name = "transit_stop_count")
 ```
-
 
 ```{r CLEAN DEMOLITIONS}
 # Clean and fix dates for DEMOLITIONS
@@ -567,7 +610,6 @@ demolition_violations_bg_monthly <- demolition_violations_bg %>%
 
 ```
 
-
 ```{r CLEAN SEWER}
 # Transform SEWER SERVICE
 combined_sewer_service_area_clean <- combined_sewer_service_area %>%
@@ -604,7 +646,6 @@ combined_sewer_bg_features <- block_group_area %>%
     combined_sewer_pct = combined_sewer_area / total_area
   )
 ```
-
 
 ```{r CLEAN FOOD RETAIL}
 # Clean NEIGHBORHOOD FOOD RETAIL
@@ -692,6 +733,7 @@ c(
   after = sum(food_retail_bg$total_restaurants, na.rm = TRUE)
 )
 ```
+
 ```{r CLEAN BID LITTER VACANT}
 
 # --- BIDs (polygons): share of each block group inside a BID ---
@@ -795,7 +837,6 @@ violations_raw <- map_dfr(
 )
 
 ```
-
 
 ```{r LOAD API 311}
 
@@ -903,7 +944,6 @@ violations_clean <- violations_raw %>%
   distinct(cartodb_id, .keep_all = TRUE)
 
 ```
-
 
 ```{r CLEANING API PERMITS}
 # PERMITS
@@ -1090,7 +1130,6 @@ philly_311_bg %>%
     )
   )
 ```
-
 
 ```{r CLEANING 311 CONTINUED}
 #Continued from previous had error didnt want to rerun bg
@@ -1315,10 +1354,11 @@ model_panel_lagged <- model_panel %>%
 
 ```
 
-
 # FULL REPRODUCIBLE MODEL BUILDING PROCESS
 
-We created eight Poisson models. We chose to use a Poisson regression because it predicts counts per spatial unit, works with data that has no negative observations, and handles many observations with values of 0. 
+We created eight Poisson models. We chose to use a Poisson regression
+because it predicts counts per spatial unit, works with data that has no
+negative observations, and handles many observations with values of 0.
 
 ## CREATING THE CHRONOLOGICAL SPLIT OF TRAINING AND TESTING DATA
 
@@ -1387,7 +1427,9 @@ model_validation <- impute_acs(model_validation)
 model_test <- impute_acs(model_test)
 ```
 
-We split by time because the tool predicts a future month based on recent conditions. A random split would let the model learn from months that come after the ones it predicts.
+We split by time because the tool predicts a future month based on
+recent conditions. A random split would let the model learn from months
+that come after the ones it predicts.
 
 ## POISSON MODEL
 
@@ -1447,7 +1489,6 @@ poisson_acs <- update(
 )
 ```
 
-
 ```{r  MODEL 3 ACS + 311 PREDICTORS + PERMITS}
 poisson_expanded <- update(
   poisson_acs,
@@ -1484,6 +1525,7 @@ poisson_neighborhood <- update(
 
 summary(poisson_neighborhood)
 ```
+
 ```{r MODEL 8 SECRET INGREDIENT}
 poisson_secret_ingredient <- update(
   poisson_neighborhood,
@@ -1531,7 +1573,16 @@ tibble(
 
 OVERDISPERSION CLOSE TO 1 SO SHOULD BE ABLE TO CONTINUE WITH POISSON
 
-We checked the models for overdispersion, which happens when the data has more spread than the model anticipates. Because the dispersion rate was close to 1 for every model, we did not need a negative binomial model. We report RMSE and MAE, but they don’t give a very clear measure of model effectiveness because the Poisson regression is sensitive to errors when expected counts are low. Complaints average about 0.03 per block group per month, so predicting zero everywhere would also have a small MAE. The metric that matters for the City is the capture rate: if inspectors visit the top 10% of block groups the model flags each month (134 block groups), what share of next month's complaints happen there?
+We checked the models for overdispersion, which happens when the data
+has more spread than the model anticipates. Because the dispersion rate
+was close to 1 for every model, we did not need a negative binomial
+model. We report RMSE and MAE, but they don’t give a very clear measure
+of model effectiveness because the Poisson regression is sensitive to
+errors when expected counts are low. Complaints average about 0.03 per
+block group per month, so predicting zero everywhere would also have a
+small MAE. The metric that matters for the City is the capture rate: if
+inspectors visit the top 10% of block groups the model flags each month
+(134 block groups), what share of next month's complaints happen there?
 
 ## MORANS I SPATIAL AUTOCORRELATION
 
@@ -1566,7 +1617,10 @@ moran.test(
 )
 ```
 
-**Moran's I on the validation errors came out to 0.04 (p = 0.003). So there's some clustering left, but not much. The model picks up most of the spatial pattern in infestation reports, and only a little bit of neighborhood-level variation is still slipping through.**
+**Moran's I on the validation errors came out to 0.04 (p = 0.003). So
+there's some clustering left, but not much. The model picks up most of
+the spatial pattern in infestation reports, and only a little bit of
+neighborhood-level variation is still slipping through.**
 
 ## FINAL MODEL TEST
 
@@ -1596,13 +1650,31 @@ model_test %>%
   )
 ```
 
-**On the three months it had never seen (January to March 2020), the final model was off by about 0.05 infestation reports per block group per month on average (MAE 0.050, RMSE 0.141). That's in line with its 2019 validation results, so it holds up on new data.**
+**On the three months it had never seen (January to March 2020), the
+final model was off by about 0.05 infestation reports per block group
+per month on average (MAE 0.050, RMSE 0.141). That's in line with its
+2019 validation results, so it holds up on new data.**
 
-The final model uses 23 predictors: last month's infestation complaints; last month's demolition permits, demolition violation cases, building permits, and six categories of 311 requests (missed trash/recycling, illegal dumping, sanitation/dumpster violations, two types of maintenance complaints, and vacant properties); eight census measures (median age, household size, unemployment, vacancy, renter occupancy, multifamily housing, pre-1940 housing, and overcrowding); and five fixed neighborhood features (community gardens, transit stops, low food access, restaurants, and vacant buildings).
+The final model uses 23 predictors: last month's infestation complaints;
+last month's demolition permits, demolition violation cases, building
+permits, and six categories of 311 requests (missed trash/recycling,
+illegal dumping, sanitation/dumpster violations, two types of
+maintenance complaints, and vacant properties); eight census measures
+(median age, household size, unemployment, vacancy, renter occupancy,
+multifamily housing, pre-1940 housing, and overcrowding); and five fixed
+neighborhood features (community gardens, transit stops, low food
+access, restaurants, and vacant buildings).
 
 ## MODELS TRIED AND DROPPED
 
-We tried a model that attempted to predict what the outcome would be if each block group complained at the same rate, but we decided it was too difficult to interpret and took away from the model’s value. We also built and tested median income, rent burden, combined sewer coverage, business improvement districts, litter scores, detailed food-store rates, and additional 311 categories (construction, dead animals, encampments), but none were kept in the final model because they hurt the capture rate.
+We tried a model that attempted to predict what the outcome would be if
+each block group complained at the same rate, but we decided it was too
+difficult to interpret and took away from the model’s value. We also
+built and tested median income, rent burden, combined sewer coverage,
+business improvement districts, litter scores, detailed food-store
+rates, and additional 311 categories (construction, dead animals,
+encampments), but none were kept in the final model because they hurt
+the capture rate.
 
 ```{r CAPTURE RATE FUNCTION}
 capture_rate <- function(model, top_share = 0.10, data = model_validation) {
@@ -1642,6 +1714,7 @@ capture_table %>%
   kable(digits = 3, caption = "Share of 2019 complaints caught by flagging the top 10% of block groups") %>%
   kable_styling()
 ```
+
 ```{r DROP ONE NEW PREDICTOR}
 drop_one <- list(
   "All three new"     = poisson_neighborhood,
@@ -1656,14 +1729,23 @@ map_dfr(drop_one, capture_rate, .id = "model") %>%
   kable_styling()
 ```
 
+# WHO WINS, WHO LOSES, BACKED BY ERROR ANALYSIS
 
-# WHO WINS, WHO LOSES, BACKED BY ERROR ANALYSIS 
+The model correctly predicted 20% of block groups that had infestation
+complaints. The model successfully identifies about 50% more complaints
+than the previous month’s complaint data. In other words, if the City
+were to rely solely on the previous month’s complaint data to deploy
+resources, it would miss about 50% more complaints than our model.
 
-The model correctly predicted 20% of block groups that had infestation complaints. The model successfully identifies about 50% more complaints than the previous month’s complaint data. In other words, if the City were to rely solely on the previous month’s complaint data to deploy resources, it would miss about 50% more complaints than our model.    
+The model helps places that already report pests and can miss places
+that don't. It learns from complaints, so block groups that call 311
+often get flagged first. Block groups with similar conditions but fewer
+calls get flagged less.
 
-The model helps places that already report pests and can miss places that don't. It learns from complaints, so block groups that call 311 often get flagged first. Block groups with similar conditions but fewer calls get flagged less.
-
-When each planning district was held out, errors were highest in the Southwest and North-Central districts, at up to 0.09 complaints per block group per month. Those districts also have the most complaints, so larger errors there are partly expected.
+When each planning district was held out, errors were highest in the
+Southwest and North-Central districts, at up to 0.09 complaints per
+block group per month. Those districts also have the most complaints, so
+larger errors there are partly expected.
 
 ## MODEL vs LAST MONTH
 
@@ -1766,7 +1848,11 @@ districts %>%
   labs(title = "Error when each planning district is held out")
 ```
 
-**When we hid each planning district from training and predicted it from the rest of the city, the error stayed between about 0.04 and 0.09 reports per block group per month. The model doesn't depend on having seen a neighborhood before. Errors were highest in the southwest and north-central districts, which also tend to have more reports.**
+**When we hid each planning district from training and predicted it from
+the rest of the city, the error stayed between about 0.04 and 0.09
+reports per block group per month. The model doesn't depend on having
+seen a neighborhood before. Errors were highest in the southwest and
+north-central districts, which also tend to have more reports.**
 
 ## ERRORS BY INCOME
 
@@ -1797,9 +1883,9 @@ errors_by_income
 
 ## VISUALIZING MODEL 7 (NEIGHBORHOOD MODEL)
 
-The charts follow the data through the pipeline:
-the outcome -> the new predictors -> what the model learned -> how well it
-predicts -> where it is wrong -> how useful its ranked list is.
+The charts follow the data through the pipeline: the outcome -\> the new
+predictors -\> what the model learned -\> how well it predicts -\> where
+it is wrong -\> how useful its ranked list is.
 
 ```{r VIZ SETUP}
 # Extra packages: scales only (comes with ggplot2)
@@ -1855,9 +1941,10 @@ val_m7 <- model_validation %>%
 
 ### 1. The outcome over time
 
-How to read it: each point is the total number of residential infestation
-complaints in the whole city that month. The shaded bands show which months were
-used to train, validate and test. Look for a repeating seasonal shape.
+How to read it: each point is the total number of residential
+infestation complaints in the whole city that month. The shaded bands
+show which months were used to train, validate and test. Look for a
+repeating seasonal shape.
 
 ```{r VIZ 1 COMPLAINTS OVER TIME}
 monthly_totals <- model_panel %>%
@@ -1888,8 +1975,9 @@ ggplot(monthly_totals, aes(month, complaints)) +
 
 ### 2. Where complaints happen
 
-How to read it: darker block groups had more complaints from 2016 to 2019.
-Most block groups had very few, so the colors are grouped into bins.
+How to read it: darker block groups had more complaints from 2016 to
+2019. Most block groups had very few, so the colors are grouped into
+bins.
 
 ```{r VIZ 2 COMPLAINT MAP}
 complaints_by_bg <- model_panel %>%
@@ -1914,20 +2002,21 @@ bg_shapes %>%
 
 ### 3. The three predictors Model 7 adds
 
-How to read it: each map ranks block groups from lowest (light) to highest
-(dark) on one predictor, so the three can share one color scale.
+How to read it: each map ranks block groups from lowest (light) to
+highest (dark) on one predictor, so the three can share one color scale.
 Compare these patterns with the complaint map above.
 
 ### 4. What the model learned
 
-How to read it: each dot is one predictor. The dot shows how much expected
-complaints change when that predictor goes up by one standard deviation
-(a "typical" difference between block groups). Right of the line = more
-complaints, left = fewer. Gray predictors have a 95% interval crossing 1,
-so their effect is not clearly different from zero.
+How to read it: each dot is one predictor. The dot shows how much
+expected complaints change when that predictor goes up by one standard
+deviation (a "typical" difference between block groups). Right of the
+line = more complaints, left = fewer. Gray predictors have a 95%
+interval crossing 1, so their effect is not clearly different from zero.
 
-Why "per standard deviation": the raw coefficients are per 1 unit, and units
-differ (dollars, percent, counts), so they can't be compared directly.
+Why "per standard deviation": the raw coefficients are per 1 unit, and
+units differ (dollars, percent, counts), so they can't be compared
+directly.
 
 ```{r}
 predictor_labels <- c(
@@ -2087,9 +2176,9 @@ full model's result.",
 
 ### 5. Predicted vs actual, month by month (2019)
 
-How to read it: the two lines are the city's actual complaints and Model 7's
-predicted total for each month of 2019. A gap that changes with the season
-means the model is missing a seasonal pattern.
+How to read it: the two lines are the city's actual complaints and Model
+7's predicted total for each month of 2019. A gap that changes with the
+season means the model is missing a seasonal pattern.
 
 ```{r VIZ 5 PREDICTED VS ACTUAL BY MONTH}
 monthly_fit <- val_m7 %>%
@@ -2118,10 +2207,10 @@ ggplot(monthly_fit, aes(month, complaints, color = series)) +
 
 ### 6. Are the predictions the right size? (calibration)
 
-How to read it: block group-months are sorted into 10 equal groups by their
-prediction. Each dot compares the group's average prediction with its average
-actual complaints. Dots on the dashed line = right on average. Above the line =
-the model predicts too low; below = too high.
+How to read it: block group-months are sorted into 10 equal groups by
+their prediction. Each dot compares the group's average prediction with
+its average actual complaints. Dots on the dashed line = right on
+average. Above the line = the model predicts too low; below = too high.
 
 ```{r VIZ 6 CALIBRATION}
 calibration <- val_m7 %>%
@@ -2146,8 +2235,8 @@ ggplot(calibration, aes(mean_pred, mean_actual)) +
 
 ### 7. Predicted vs actual on the map (2019)
 
-How to read it: both maps use the same color scale. If the model is good, the
-two maps should look alike.
+How to read it: both maps use the same color scale. If the model is
+good, the two maps should look alike.
 
 ```{r VIZ 7 PREDICTED VS ACTUAL MAPS}
 bg_fit <- val_m7 %>%
@@ -2184,9 +2273,10 @@ bg_shapes %>%
 
 ### 8. Where the model is wrong (residual map)
 
-How to read it: red block groups had MORE complaints than predicted (the model
-under-predicts there). Blue had FEWER (it over-predicts). Gray is about right.
-Clusters of one color mean the model is missing something about that area.
+How to read it: red block groups had MORE complaints than predicted (the
+model under-predicts there). Blue had FEWER (it over-predicts). Gray is
+about right. Clusters of one color mean the model is missing something
+about that area.
 
 ```{r VIZ 8 RESIDUAL MAP}
 bg_resid <- val_m7 %>%
@@ -2224,11 +2314,11 @@ bg_shapes %>%
 
 ### 9. How useful is the ranked list? (capture curve)
 
-How to read it: move right along the x-axis and the City inspects more block
-groups each month. The y-axis shows what share of that month's complaints
-happen in the block groups it inspected. Higher lines are better. The dashed
-diagonal is picking block groups at random. The vertical line marks the 10%
-used in the report.
+How to read it: move right along the x-axis and the City inspects more
+block groups each month. The y-axis shows what share of that month's
+complaints happen in the block groups it inspected. Higher lines are
+better. The dashed diagonal is picking block groups at random. The
+vertical line marks the 10% used in the report.
 
 Two comparison rules are shown:
 
@@ -2286,7 +2376,8 @@ ggplot(curves, aes(share_flagged, share_caught, color = rule)) +
 
 ### 10. One month on the map: hits and misses
 
-How to read it: the model flags its top 10% of block groups for July 2019.
+How to read it: the model flags its top 10% of block groups for July
+2019.
 
 - Dark blue: flagged and had a complaint (a hit)
 - Light blue: flagged but no complaint
@@ -2325,6 +2416,7 @@ bg_shapes %>%
   ) +
   theme_map()
 ```
+
 ```{r}
 n_flag <- round(n_distinct(val_m7$GEOID) * 0.10)
 
@@ -2390,10 +2482,11 @@ ggplot(hex_counts) +
 
 ### 11. Errors by income
 
-How to read it: for each quarter of block groups by median income, the bars
-compare actual 2019 complaints with Model 7's prediction. If the orange bar
-is shorter than the blue bar, the model under-predicts for that group, and
-those households are more likely to be left off the list.
+How to read it: for each quarter of block groups by median income, the
+bars compare actual 2019 complaints with Model 7's prediction. If the
+orange bar is shorter than the blue bar, the model under-predicts for
+that group, and those households are more likely to be left off the
+list.
 
 ```{r VIZ 11 ERRORS BY INCOME}
 income_cuts <- quantile(val_m7$median_household_income, c(0, .25, .5, .75, 1), na.rm = TRUE)
@@ -2535,17 +2628,23 @@ ggplot(drop_one_all, aes(caught_change, label, fill = effect)) +
 
 # RECOMMENDED LIMITATIONS & SAFEGUARDS
 
-Complaints do not indicate actual infestations, they tell us who is complaining, which introduces reporting bias. 
+Complaints do not indicate actual infestations, they tell us who is
+complaining, which introduces reporting bias.
 
-The panel ends in March 2020, before the pandemic changed 311 use, housing and city services. The model would need to be refit on recent data before the City uses it to respond to the 2026 resolution. 
+The panel ends in March 2020, before the pandemic changed 311 use,
+housing and city services. The model would need to be refit on recent
+data before the City uses it to respond to the 2026 resolution.
 
-Infestation complaints vary by season, but the model has no season term. The test months are January to March, usually a low season, which may explain why it over-predicts across the city. Adding month-of-year terms is the most direct fix.
+Infestation complaints vary by season, but the model has no season term.
+The test months are January to March, usually a low season, which may
+explain why it over-predicts across the city. Adding month-of-year terms
+is the most direct fix.
 
 # STATEMENT OF EACH TEAM MEMBERS CONTRIBUTION
 
 - Data Collection: Sara, Gautami, Tegan, Sophia
 - Data Cleaning: Sophia
 - Model Code: Sara, Sophia
-- Error Testing Code: Gautami 
-- Report: Sara, Tegan 
+- Error Testing Code: Gautami
+- Report: Sara, Tegan
 - Presentation: Sara, Tegan, Sophia, Gautami
